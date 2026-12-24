@@ -38,6 +38,9 @@ button:disabled { opacity:.5; cursor:default }
 .stage img { width:100%; max-height:250px; object-fit:contain; border-radius:6px }
 .hint { font-size:13px; margin:9px 0 20px }
 output { display:block; margin-top:14px; font-size:14px; color:var(--accent); overflow-wrap:anywhere }
+details {margin-top:14px; font-size:14px}
+summary {cursor:pointer; color:var(--accent)}
+pre {font:13px/1.6 monospace; white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; background:var(--field); border-radius:10px}
 output:empty { margin:0 }
 .error { color:var(--error) }
 @media(max-width:800px){ main { grid-template-columns:1fr } fieldset { padding:17px } }
@@ -68,6 +71,10 @@ output:empty { margin:0 }
     <button id="status" data-t="status"></button>
   </div>
   <output id="connection" aria-live="polite"></output>
+  <details id="connectionTrace" hidden>
+    <summary data-t="details"></summary>
+    <pre></pre>
+  </details>
 </fieldset>
 <fieldset id="labels" disabled>
   <div class="row"><h2 data-t="label"></h2><small id="stock"></small></div>
@@ -93,6 +100,10 @@ output:empty { margin:0 }
     <button id="print" class="primary" disabled data-t="print"></button>
   </div>
   <output id="result" aria-live="polite"></output>
+  <details id="resultTrace" hidden>
+    <summary data-t="details"></summary>
+    <pre></pre>
+  </details>
 </fieldset>
 </main>
 <script>
@@ -143,7 +154,7 @@ const strings = {
     "printer_busy": "The printer is busy or waking up.",
     "not_ready": "The printer is not ready.",
     "unexpected_status": "Unexpected print job status.",
-    "timeout": "The connection or status check timed out.",
+    "timeout": "Timed out.",
     "disconnected": "Could not connect to the printer or the connection was interrupted.",
     "media_unknown": "unknown",
     "media_cover_open": "cover open",
@@ -160,7 +171,21 @@ const strings = {
     "roll_mismatch": "The loaded roll does not match the selected profile.",
     "media_mismatch": "wrong roll",
     "continuous": "continuous",
-    "errors": "Error flags"
+    "errors": "Error flags",
+    "details": "Connection diagnostics",
+    "connect": "TCP connection",
+    "send_query": "Send status request",
+    "wait_status": "Wait for printer status",
+    "check_status": "Check printer response",
+    "send_label": "Send label",
+    "wait_completion": "Wait for print confirmation",
+    "received": "Bytes received",
+    "total": "Total",
+    "noPrint": "No label sent.",
+    "connectHint": "The FilaMan server could not establish a TCP connection. Check the IP, port and network access from the server.",
+    "statusHint": "TCP connected. The printer did not return a full 32-byte status packet. Check two-way RAW printing.",
+    "server": "FilaMan server",
+    "stopped": "Stopped at"
   },
   "de": {
     "plugins": "Plugins verwalten",
@@ -206,7 +231,7 @@ const strings = {
     "printer_busy": "Der Drucker ist beschäftigt oder wacht gerade auf.",
     "not_ready": "Der Drucker ist nicht bereit.",
     "unexpected_status": "Unerwarteter Auftragsstatus.",
-    "timeout": "Zeitüberschreitung beim Verbindungsaufbau oder bei der Statusabfrage.",
+    "timeout": "Zeitüberschreitung.",
     "disconnected": "Die Verbindung zum Drucker ist fehlgeschlagen oder wurde unterbrochen.",
     "media_unknown": "unbekannt",
     "media_cover_open": "Fach offen",
@@ -223,7 +248,21 @@ const strings = {
     "roll_mismatch": "Die eingelegte Rolle passt nicht zum gewählten Profil.",
     "media_mismatch": "falsche Rolle",
     "continuous": "endlos",
-    "errors": "Fehlercodes"
+    "errors": "Fehlercodes",
+    "details": "Verbindungsdiagnose",
+    "connect": "TCP-Verbindung",
+    "send_query": "Statusabfrage senden",
+    "wait_status": "Auf Druckerstatus warten",
+    "check_status": "Druckerantwort prüfen",
+    "send_label": "Etikett übertragen",
+    "wait_completion": "Auf Druckbestätigung warten",
+    "received": "Empfangene Bytes",
+    "total": "Gesamt",
+    "noPrint": "Kein Etikett gesendet.",
+    "connectHint": "Der FilaMan-Server konnte keine TCP-Verbindung herstellen. IP, Port und Netzwerkzugriff vom Server aus prüfen.",
+    "statusHint": "TCP verbunden. Der Drucker hat kein vollständiges Statuspaket mit 32 Bytes zurückgeschickt. Bidirektionalen RAW-Druck prüfen.",
+    "server": "FilaMan-Server",
+    "stopped": "Abbruch bei"
   }
 };
 let lang = 'en';
@@ -246,10 +285,27 @@ function statusText(s) {
   return [t('media')+' '+t('media_'+s.media), t('statusCode')+' '+s.state,
           t('head')+' '+s.head].join(' · ');
 }
+function diagnostics(id, data) {
+  const box = $(id+'Trace');
+  if (!box) return;
+  box.hidden = !data;
+  if (!data) { box.querySelector('pre').textContent = ''; return; }
+  const lines = [t('server')+' → '+data.target];
+  for (const step of data.steps) lines.push('✓ '+t(step.stage)+' · '+step.ms+' ms');
+  box.open = data.stage !== 'done';
+  if (box.open) lines.push(t('stopped')+' · '+t(data.stage)+' · '+data.stage_ms+' ms');
+  if (data.network_error) lines.push(data.network_error);
+  lines.push(t('received')+' '+data.received+' · '+t('total')+' '+data.elapsed_ms+' ms');
+  if (!data.print_started) lines.push(t('noPrint'));
+  box.querySelector('pre').textContent = lines.join('\n');
+}
 function errorText(error, sending=false) {
   const d = error.detail;
   const message = d ? (Object.hasOwn(strings.en,d.code) ? t(d.code) : d.message || t('failed')) : t('failed');
-  return [message, d?.status && statusText(d.status),
+  const stage = d?.diagnostics?.stage;
+  const hint = stage === 'connect' ? t('connectHint') :
+    stage === 'wait_status' && ['timeout','incomplete'].includes(d.code) ? t('statusHint') : '';
+  return [message, hint, d?.status && statusText(d.status),
           (d?.uncertain || (sending && !d)) && t('uncertain')].filter(Boolean).join(' ');
 }
 function translate(locale) {
@@ -284,6 +340,7 @@ function clearPreview() {
   $('placeholder').hidden = false;
   previewKey = previewId = null;
   show('result','');
+  diagnostics('result');
   $('stock').textContent = $('roll').value + ' · 300 DPI';
 }
 async function request(path, method='GET', png=false, verifiedId=null) {
@@ -313,9 +370,11 @@ async function request(path, method='GET', png=false, verifiedId=null) {
 }
 async function perform(id, work, sending=false) {
   freeze(true);
+  diagnostics(id);
   show(id, t('busy'));
   try { await work(); }
   catch (error) {
+    diagnostics(id, error.detail?.diagnostics);
     show(id, errorText(error, sending), true);
   } finally { freeze(false); }
 }
@@ -342,6 +401,9 @@ function validPrinter() {
   return $('ip').reportValidity() && $('port').reportValidity();
 }
 $('setup').oninput = event => {
+  diagnostics('connection');
+  diagnostics('result');
+  show('result','');
   show('connection', t('dirty'));
   if (event.target === $('model')) updateRolls();
   if (spoolMode) clearPreview();
@@ -366,6 +428,7 @@ $('save').onclick = () => validPrinter() && perform('connection', async () => {
 });
 $('status').onclick = () => validPrinter() && perform('connection', async () => {
   const s = await request(base + '/test/status', 'POST');
+  diagnostics('connection', s.diagnostics);
   show('connection', t(s.ready ? 'ready' : 'blocked')+' · '+statusText(s), !s.ready);
 });
 $('print').onclick = () => {
@@ -378,6 +441,7 @@ $('print').onclick = () => {
   $('print').disabled = true;
   perform('result', async () => {
     const job = await request(path, 'POST', false, previewId);
+    diagnostics('result', job.diagnostics);
     show('result', t('sent') + (job.job ? ' #'+job.job : ''));
   }, true);
 };

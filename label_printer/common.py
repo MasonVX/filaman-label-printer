@@ -1,4 +1,6 @@
 """Shared 300 dpi preview and printer transport helpers."""
+import errno
+import socket
 import time
 
 from PIL import Image, ImageDraw, ImageFont
@@ -12,7 +14,7 @@ ERRORS = {
     "printer_busy": "The printer is busy or waking up.",
     "not_ready": "The printer is not ready.",
     "unexpected_status": "Unexpected print job status.",
-    "timeout": "The connection or status check timed out.",
+    "timeout": "Timed out.",
     "disconnected": "Could not connect to the printer or the connection was interrupted.",
 }
 
@@ -43,7 +45,8 @@ def make_sample(roll, height, length, size):
 
 
 class PrinterError(Exception):
-    def __init__(self, code, status=None, uncertain=False):
+    def __init__(self, code, status=None, uncertain=False, diagnostics=None):
+        self.diagnostics = diagnostics
         self.code = code
         self.status = status
         self.uncertain = uncertain
@@ -53,7 +56,7 @@ class PrinterError(Exception):
         super().__init__(message)
 
 
-def read_packet(conn, deadline):
+def read_packet(conn, deadline, trace):
     result = bytearray()
     while len(result) < 32:
         remaining = deadline - time.monotonic()
@@ -64,5 +67,48 @@ def read_packet(conn, deadline):
         if not chunk:
             raise PrinterError("incomplete")
         result.extend(chunk)
+        trace.received += len(chunk)
     conn.settimeout(5)
     return result
+
+
+class Trace:
+    """Bounded, per-request timings. Never retain payloads or raw replies."""
+
+    def __init__(self, config):
+        self.target = f"{config.ip}:{config.port}"
+        self.started = self.since = time.monotonic()
+        self.stage = "connect"
+        self.steps = []
+        self.received = 0
+        self.print_started = False
+
+    def step(self, stage):
+        now = time.monotonic()
+        if len(self.steps) < 12:
+            self.steps.append({"stage": self.stage, "ms": round((now-self.since)*1000)})
+        self.stage, self.since = stage, now
+        self.print_started |= stage == "send_label"
+
+    def report(self, error=None):
+        now = time.monotonic()
+        return dict(target=self.target, steps=self.steps, stage=self.stage,
+                    elapsed_ms=round((now-self.started)*1000),
+                    stage_ms=round((now-self.since)*1000), received=self.received,
+                    network_error=errno.errorcode.get(getattr(error, "errno", None)),
+                    print_started=self.print_started)
+
+
+def exchange(config, payload, communicate):
+    trace = Trace(config)
+    try:
+        with socket.create_connection((str(config.ip), config.port), timeout=4) as conn:
+            trace.step("send_query")
+            result = communicate(conn, config, payload, trace)
+            trace.step("done")
+            return {**result, "diagnostics": trace.report()}
+    except PrinterError as exc:
+        raise PrinterError(exc.code, exc.status, trace.print_started, trace.report()) from exc
+    except OSError as exc:
+        code = "timeout" if isinstance(exc, TimeoutError) else "disconnected"
+        raise PrinterError(code, uncertain=trace.print_started, diagnostics=trace.report(exc)) from exc

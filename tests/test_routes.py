@@ -119,3 +119,13 @@ class Routes(unittest.TestCase):
                 self.assertEqual(self.client.post("test/print", json=invalid).status_code, 422)
             driver.assert_called_once()
         self.run_driver.assert_not_called()
+
+    def test_brother_api_failure_diagnostics(self):
+        cfg = dict(self.cfg, model="ql720nw", roll="DK-11208")
+        with patch("socket.create_connection", side_effect=TimeoutError()):
+            response = self.client.post("test/status", json=cfg)
+        self.assertEqual(response.status_code, 502)
+        detail = response.json()["detail"]
+        self.assertEqual(detail["code"], "timeout")
+        self.assertEqual(detail["diagnostics"]["stage"], "connect")
+        self.assertEqual(detail["diagnostics"]["target"], "192.168.3.15:9100")

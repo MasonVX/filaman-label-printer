@@ -93,6 +93,7 @@ def dispatch(settings, printing, image=None):
             raise HTTPException(502, {
                 "code": exc.code, "message": str(exc),
                 "status": exc.status, "uncertain": exc.uncertain,
+                "diagnostics": exc.diagnostics,
             }) from exc
 
 

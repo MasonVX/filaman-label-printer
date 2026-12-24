@@ -1,12 +1,11 @@
 """DYMO LabelWriter 550 Series Technical Reference, pp. 4–15."""
 import secrets
-import socket
 import struct
 import time
 
 from PIL import Image
 
-from .common import PrinterError, dots, make_sample, read_packet
+from .common import PrinterError, exchange, dots, make_sample, read_packet
 
 ROLLS = {"99010": (28, 89), "99012": (36, 89), "99014": (54, 101)}
 MEDIA = ["unknown", "cover_open", "missing", "misloaded", "unrecognized",
@@ -38,9 +37,11 @@ def encode(image, job_id):
             + data + b"\x1bG\x1bE\x1bQ")
 
 
-def status(conn, lock):
+def status(conn, lock, trace):
     conn.sendall(bytes([27, 65, lock]))
-    result = read_packet(conn, time.monotonic() + 5)
+    trace.step("wait_completion" if trace.print_started else "wait_status")
+    result = read_packet(conn, time.monotonic() + 5, trace)
+    trace.step("check_status")
     state, job, _, _, head, _, bay = struct.unpack_from("<BIHBBBB", result)
     if state > 5 or head > 2 or bay >= len(MEDIA):
         raise PrinterError("invalid_status")
@@ -55,31 +56,27 @@ def run(config, printing=False, image=None):
         if image.size != image_size(config.roll) or image.mode != "1":
             raise PrinterError("wrong_size")
         job = secrets.randbelow(0xffffffff) + 1
-        payload = encode(image, job)
-    sent = False
-    try:
-        with socket.create_connection((str(config.ip), config.port), timeout=4) as conn:
-            if not printing:
-                return status(conn, 0)
-            info = status(conn, 1)
-            if info["state"] or info["job"]:
-                raise PrinterError("printer_busy")
-            if not info["ready"]:
-                # Release only our own idle lock. Never end another host's job.
-                conn.sendall(b"\x1bQ")
-                raise PrinterError("not_ready", info)
-            # One label only. Inter-label ESC A 2 is for multi-page jobs.
-            sent = True
-            conn.sendall(payload)
-            reply = status(conn, 0)
-            if (reply["state"] not in (0, 1) or reply["job"] not in (0, job)
-                    or reply["head"] != 0 or reply["media"] not in MEDIA[5:9]):
-                raise PrinterError("unexpected_status", reply)
-            return dict(job=job, message="Job sent. Check the label and QR code at the printer.")
-    except PrinterError as exc:
-        if not sent:
-            raise
-        raise PrinterError(exc.code, exc.status, uncertain=True) from exc
-    except OSError as exc:
-        code = "timeout" if isinstance(exc, TimeoutError) else "disconnected"
-        raise PrinterError(code, uncertain=sent) from exc
+        payload = (job, encode(image, job))
+    return exchange(config, payload if printing else None, communicate)
+
+
+def communicate(conn, config, payload, trace):
+    if payload is None:
+        return status(conn, 0, trace)
+    info = status(conn, 1, trace)
+    if info["state"] or info["job"]:
+        raise PrinterError("printer_busy")
+    if not info["ready"]:
+        # Release only our own idle lock. Never end another host's job.
+        conn.sendall(b"\x1bQ")
+        raise PrinterError("not_ready", info)
+    # One label only. Inter-label ESC A 2 is for multi-page jobs.
+    trace.step("send_label")
+    job, data = payload
+    conn.sendall(data)
+    trace.step("send_query")
+    reply = status(conn, 0, trace)
+    if (reply["state"] not in (0, 1) or reply["job"] not in (0, job)
+            or reply["head"] != 0 or reply["media"] not in MEDIA[5:9]):
+        raise PrinterError("unexpected_status", reply)
+    return dict(job=job, message="Job sent. Check the label and QR code at the printer.")

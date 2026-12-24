@@ -1,3 +1,4 @@
+import socket
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -19,7 +20,7 @@ def packet(state=0, width=29, length=90, media=0x4b, model=0x37, error=0):
 class BrotherTests(unittest.TestCase):
     def setUp(self):
         self.config = SimpleNamespace(ip="192.168.10.8", port=9100, roll="DK-11201")
-        connection = patch.object(brother.socket, "create_connection")
+        connection = patch.object(socket, "create_connection")
         self.connect = connection.start()
         self.addCleanup(connection.stop)
         self.conn = self.connect.return_value.__enter__.return_value
@@ -84,3 +85,38 @@ class BrotherTests(unittest.TestCase):
         image.putpixel((990, 305), 0)
         data = brother.encode(image, "DK-11201").split(b"M\x02", 1)[1]
         self.assertEqual(data, b"g\x00\x5b\x59\x02" + bytes(89) + b"Z"*990 + b"\x1a")
+
+    def test_connection_diagnostics(self):
+        import errno
+        for error, name in [(TimeoutError(), None),
+                            (ConnectionRefusedError(errno.ECONNREFUSED, "refused"), "ECONNREFUSED")]:
+            self.connect.side_effect = error
+            with self.assertRaises(PrinterError) as caught:
+                brother.run(self.config)
+            trace = caught.exception.diagnostics
+            self.assertEqual(trace["stage"], "connect")
+            self.assertEqual(trace["network_error"], name)
+            self.assertEqual(trace["received"], 0)
+            self.assertFalse(trace["print_started"])
+            self.conn.sendall.assert_not_called()
+
+    def test_incomplete_status_diagnostics(self):
+        self.conn.recv.side_effect = [packet()[:12], TimeoutError()]
+        with self.assertRaises(PrinterError) as caught:
+            brother.run(self.config, True)
+        trace = caught.exception.diagnostics
+        self.assertEqual(trace["stage"], "wait_status")
+        self.assertEqual(trace["received"], 12)
+        self.assertEqual([s["stage"] for s in trace["steps"]], ["connect", "send_query"])
+        self.assertFalse(trace["print_started"])
+        self.assertFalse(caught.exception.uncertain)
+
+    def test_confirmation_diagnostics(self):
+        self.conn.recv.side_effect = [packet(), packet(6), TimeoutError()]
+        with self.assertRaises(PrinterError) as caught:
+            brother.run(self.config, True)
+        trace = caught.exception.diagnostics
+        self.assertEqual(trace["stage"], "wait_completion")
+        self.assertEqual(trace["received"], 64)
+        self.assertTrue(trace["print_started"])
+        self.assertTrue(caught.exception.uncertain)

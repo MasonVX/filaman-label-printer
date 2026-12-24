@@ -1,12 +1,11 @@
 """Brother QL-720NW, 300 dpi, single-page raster jobs."""
-import socket
 import struct
 import time
 from typing import NamedTuple
 
 from PIL import Image
 
-from .common import PrinterError, make_sample, read_packet
+from .common import PrinterError, exchange, make_sample, read_packet
 
 
 class Stock(NamedTuple):
@@ -87,30 +86,28 @@ def run(config, printing=False, image=None):
     roll = config.roll
     if printing:
         payload = encode(sample(roll) if image is None else image, roll)
-    sent = False
-    try:
-        with socket.create_connection((str(config.ip), config.port), timeout=4) as conn:
-            conn.sendall(RASTER + QUERY)
-            info = parse(read_packet(conn, time.monotonic() + 5), roll)
-            if info["state"] not in (0, 2):
-                raise PrinterError("unexpected_status", info)
-            if not printing:
-                return info
-            if not info["ready"]:
-                raise PrinterError("roll_mismatch" if info["media"] == "mismatch" else "not_ready", info)
-            sent = True
-            conn.sendall(payload)
-            deadline = time.monotonic() + 20
-            while True:
-                reply = parse(read_packet(conn, deadline), roll)
-                if any(reply["errors"]) or reply["state"] not in (1, 5, 6):
-                    raise PrinterError("unexpected_status", reply)
-                if reply["state"] == 1:
-                    return {"message": "Printer reported completion."}
-    except PrinterError as exc:
-        if not sent:
-            raise
-        raise PrinterError(exc.code, exc.status, uncertain=True) from exc
-    except OSError as exc:
-        code = "timeout" if isinstance(exc, TimeoutError) else "disconnected"
-        raise PrinterError(code, uncertain=sent) from exc
+    return exchange(config, payload if printing else None, communicate)
+
+
+def communicate(conn, config, payload, trace):
+    roll = config.roll
+    conn.sendall(RASTER + QUERY)
+    trace.step("wait_status")
+    info = parse(read_packet(conn, time.monotonic() + 5, trace), roll)
+    trace.step("check_status")
+    if info["state"] not in (0, 2):
+        raise PrinterError("unexpected_status", info)
+    if payload is None:
+        return info
+    if not info["ready"]:
+        raise PrinterError("roll_mismatch" if info["media"] == "mismatch" else "not_ready", info)
+    trace.step("send_label")
+    conn.sendall(payload)
+    trace.step("wait_completion")
+    deadline = time.monotonic() + 20
+    while True:
+        reply = parse(read_packet(conn, deadline, trace), roll)
+        if any(reply["errors"]) or reply["state"] not in (1, 5, 6):
+            raise PrinterError("unexpected_status", reply)
+        if reply["state"] == 1:
+            return {"message": "Printer reported completion."}

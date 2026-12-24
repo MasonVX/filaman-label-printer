@@ -1,5 +1,6 @@
 """One-label DYMO transport tests. No connections to a real printer."""
 import struct
+import socket
 import unittest
 from types import SimpleNamespace
 from unittest.mock import call, patch
@@ -53,7 +54,7 @@ class RasterTests(unittest.TestCase):
 
 class TransportTests(unittest.TestCase):
     def setUp(self):
-        patcher = patch.object(dymo.socket, "create_connection")
+        patcher = patch.object(socket, "create_connection")
         self.connect = patcher.start()
         self.addCleanup(patcher.stop)
         self.conn = self.connect.return_value.__enter__.return_value
