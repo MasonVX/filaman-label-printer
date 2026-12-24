@@ -7,7 +7,7 @@ Preview and print a single label from FilaMan on a **DYMO LabelWriter 550 Turbo 
 ## Requirements
 
 - A POSIX host such as the FilaMan Linux container. Spool previews require the FilaMan SVG label renderer. Samples work without it.
-- A printer reachable from the FilaMan server at a private IPv4 address. The default mode requires two-way communication on the RAW port. Use a trusted local network.
+- A printer reachable from the FilaMan server at a private IPv4 address. DYMO requires two-way RAW communication. Brother supports separate SNMP status checks. Use a trusted local network.
 - The `admin:plugins_manage` permission. Spool labels also require `spools:read`.
 
 The integration test uses FilaMan 3.14.2 on macOS. The plugin calls the FilaMan renderer directly, so check the spool preview after upgrading FilaMan.
@@ -21,7 +21,7 @@ The integration test uses FilaMan 3.14.2 on macOS. The plugin calls the FilaMan 
 ## Print your first label
 
 1. Select the DYMO LabelWriter 550 Turbo or Brother QL-720NW. Enter the printer’s IP address and RAW port. The default is `9100`. Check the port against your existing printer queue.
-2. Select the roll that matches the package number and save the settings. Verify the DYMO roll number manually. In the default Brother mode, the plugin checks the printer model, media type and dimensions before sending the job. The printer cuts each label automatically.
+2. Select the roll that matches the package number and save the settings. Verify the DYMO roll number manually. For Brother, select a status method and verify the roll type and length manually. The printer cuts each label automatically.
 
 | Roll | Width × length |
 | --- | --- |
@@ -41,11 +41,25 @@ Printing uses the values currently shown in the form. Saved settings are shared 
 
 Each confirmation sends one job. There is no automatic printing on spool creation, background queue or automatic retry. If the connection drops during printing, check the printer before trying again. When reporting an issue, include the roll number, firmware version, status and print head codes. Remove private QR data from any photos.
 
-## Brother QL-720NW without status replies
+## Brother QL-720NW status methods
+
+**Upgrading from 0.2.x** keeps your previous status method. For Brother printers that accept TCP connections but return zero bytes, select **SNMP status (UDP 161)**, save and select **Check status**. New Brother selections default to SNMP.
+
+### SNMP status
+
+The FilaMan server sends a read-only SNMPv1 GET using community `public` to UDP 161. Check reachability from the container itself. The check reads the device model, printer state, error flags, media name and lifetime counter. A status check alone does not open a print connection.
+
+Before sending one RAW TCP job, the plugin requires the expected model, an idle state, clear error flags and matching width. A reported length must match too. A media name like `62mm / 2.4"` cannot distinguish DK-11202 from DK-22205. Always check the roll manually. After sending, the plugin checks for counter changes for up to ten seconds. An increase may reflect another job. Inspect the physical label before retrying.
+
+### RAW with status reply
+
+This legacy method expects bidirectional 32-byte status packets over the RAW connection.
+
+### RAW without status check
 
 If TCP connects but the initial status request consistently receives zero bytes, select **RAW without status check**. This option is off by default. It skips model, media and readiness checks and does not wait for print confirmation. **Test TCP connection** only opens and closes the socket.
 
-Verify the printer address, model and physical roll before confirming one sample. Check the result at the printer before trying again. A successful send only means the data was handed to the socket. There is no automatic fallback or retry. Clear the checkbox to restore status checks.
+Verify the printer address, model and physical roll before confirming one sample. Check the result at the printer before trying again. A successful send only means the data was handed to the socket. There is no automatic fallback or retry. Select a different status method to restore status checks.
 
 ## Connection diagnostics
 
@@ -75,10 +89,10 @@ python scripts/build_release.py
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.2.2.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.3.0.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.2.2`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.3.0`. The release job publishes the tested ZIP and checksum.
 
 ## References
 

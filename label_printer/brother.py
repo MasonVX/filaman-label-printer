@@ -5,6 +5,7 @@ from typing import NamedTuple
 
 from PIL import Image
 
+from . import snmp
 from .common import PrinterError, exchange, make_sample, read_packet
 
 
@@ -86,13 +87,20 @@ def run(config, printing=False, image=None):
     roll = config.roll
     if printing:
         payload = encode(sample(roll) if image is None else image, roll)
+    if getattr(config, "snmp", False):
+        return exchange(config, payload if printing else None, communicate,
+                        before=check_snmp, after=snmp.monitor)
     return exchange(config, payload if printing else None, communicate)
+
+
+def check_snmp(config, trace):
+    return snmp.check(config, ROLLS[config.roll], trace)
 
 
 def communicate(conn, config, payload, trace):
     roll = config.roll
     # Explicit opt-in only. Never resend a timed-out job in another mode.
-    if getattr(config, "raw_only", False):
+    if getattr(config, "raw_only", False) or getattr(config, "snmp", False):
         if payload is None:
             return {"tcp_only": True, "ready": None}
         trace.step("send_label")

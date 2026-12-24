@@ -6,6 +6,9 @@ import time
 from PIL import Image, ImageDraw, ImageFont
 
 ERRORS = {
+    "snmp_invalid": "Invalid SNMP response.",
+    "snmp_objects": "The printer did not provide all required SNMP objects.",
+    "snmp_unavailable": "No SNMP reply. Check UDP 161 and read access from the FilaMan server.",
     "wrong_model": "Expected a Brother QL-720NW status response.",
     "roll_mismatch": "The loaded roll does not match the selected profile.",
     "incomplete": "Incomplete response from the printer.",
@@ -99,13 +102,28 @@ class Trace:
                     print_started=self.print_started)
 
 
-def exchange(config, payload, communicate):
+def exchange(config, payload, communicate, *, before=None, after=None):
     trace = Trace(config)
     try:
+        if before:
+            trace.stage = "snmp_status"
+            trace.target = f"{config.ip}:161 UDP"
+            status = before(config, trace)
+            if payload is None:
+                trace.step("done")
+                return {**status, "diagnostics": trace.report()}
+            if not status["ready"]:
+                code = "roll_mismatch" if status["media"] == "mismatch" else "not_ready"
+                raise PrinterError(code, status)
+            trace.step("connect")
+            trace.target += f" / {config.port} TCP"
         with socket.create_connection((str(config.ip), config.port), timeout=4) as conn:
             result = communicate(conn, config, payload, trace)
-            trace.step("done")
-            return {**result, "diagnostics": trace.report()}
+        if after:
+            trace.step("snmp_counter")
+            result.update(after(config, trace, status["counter"]))
+        trace.step("done")
+        return {**result, "diagnostics": trace.report()}
     except PrinterError as exc:
         raise PrinterError(exc.code, exc.status, trace.print_started, trace.report()) from exc
     except OSError as exc:

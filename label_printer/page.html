@@ -25,7 +25,6 @@ label { display:block; font-size:14px; font-weight:600; margin-top:16px }
 #spoolFields .split { grid-template-columns:110px minmax(0,1fr) }
 input,select,button { border:1px solid var(--line); font:inherit; background:var(--field); color:inherit; border-radius:10px; padding:9px 12px; min-height:43px }
 input,select { width:100%; min-width:0; margin-top:6px; font-weight:400 }
-#rawOnly { width:18px; height:18px; min-height:0; margin:0 6px 0 0; vertical-align:middle }
 :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
 button { font-weight:650; cursor:pointer }
 button:enabled:hover { border-color:var(--accent) }
@@ -68,7 +67,14 @@ output:empty { margin:0 }
   </label>
   <p class="hint" data-t="rollHint"></p>
   <div id="brotherOptions" hidden>
-    <label><input id="rawOnly" type="checkbox"><span data-t="rawMode"></span></label>
+    <label><span data-t="protocol"></span>
+      <select id="method">
+        <option value="snmp" data-t="snmp_status"></option>
+        <option value="raster" data-t="rawStatus"></option>
+        <option value="raw" data-t="rawMode"></option>
+      </select>
+    </label>
+    <p class="hint" data-t="snmpHint"></p>
     <p class="hint" data-t="rawWarning"></p>
   </div>
   <div class="row">
@@ -196,7 +202,24 @@ const strings = {
     "tcpCheck": "Test TCP connection",
     "tcpOnly": "TCP connected. Printer and roll status unknown.",
     "unconfirmed": "Data sent. Printing unconfirmed. Check the printer before sending again.",
-    "rawConfirm": "Send one label without checking the printer or roll?"
+    "rawConfirm": "Send one label without checking the printer or roll?",
+    "snmp_invalid": "Invalid SNMP response.",
+    "snmp_objects": "The printer did not provide all required SNMP objects.",
+    "snmp_unavailable": "No SNMP reply. Check UDP 161 and read access from the FilaMan server.",
+    "protocol": "Status method",
+    "snmp_status": "SNMP status (UDP 161)",
+    "snmp_counter": "Read print counter",
+    "rawStatus": "RAW with status reply",
+    "snmpHint": "SNMPv1 reads the status using the public community. Verify the roll type and length manually when only the width is reported.",
+    "widthOnly": "Only width reported. Check roll type and length.",
+    "counter": "Counter",
+    "counterHint": "The counter increased. Check the printed label.",
+    "snmpConfirm": "Verify the selected roll type and length. Send one label?",
+    "state1": "Other",
+    "state2": "Unknown",
+    "state3": "Idle",
+    "state4": "Printing",
+    "state5": "Warming up"
   },
   "de": {
     "plugins": "Plugins verwalten",
@@ -279,7 +302,24 @@ const strings = {
     "tcpCheck": "TCP-Verbindung testen",
     "tcpOnly": "TCP verbunden. Drucker- und Rollenstatus unbekannt.",
     "unconfirmed": "Daten gesendet. Ausdruck unbestätigt. Vor erneutem Senden am Drucker nachsehen.",
-    "rawConfirm": "Ein Etikett ohne Prüfung von Drucker und Rolle senden?"
+    "rawConfirm": "Ein Etikett ohne Prüfung von Drucker und Rolle senden?",
+    "snmp_invalid": "Ungültige SNMP-Antwort.",
+    "snmp_objects": "Der Drucker liefert nicht alle benötigten SNMP-Werte.",
+    "snmp_unavailable": "Keine SNMP-Antwort. UDP 161 und Lesezugriff vom FilaMan-Server prüfen.",
+    "protocol": "Statusabfrage",
+    "snmp_status": "SNMP-Status (UDP 161)",
+    "snmp_counter": "Druckzähler abfragen",
+    "rawStatus": "RAW mit Statusantwort",
+    "snmpHint": "SNMPv1 liest den Status mit der Community public. Wenn nur die Breite gemeldet wird, Rollenart und Länge selbst prüfen.",
+    "widthOnly": "Nur Breite gemeldet. Rollenart und Länge prüfen.",
+    "counter": "Zähler",
+    "counterHint": "Zähler gestiegen. Ausdruck am Gerät prüfen.",
+    "snmpConfirm": "Rollenart und Länge prüfen. Ein Etikett senden?",
+    "state1": "Sonstiger Zustand",
+    "state2": "Unbekannt",
+    "state3": "Im Leerlauf",
+    "state4": "Druckt",
+    "state5": "Aufwärmen"
   }
 };
 let lang = 'en';
@@ -294,6 +334,11 @@ function updateRolls() {
   $('roll').replaceChildren(...options);
 }
 function statusText(s) {
+  if (s.flags !== undefined) {
+    return [s.model, t('state'+s.state), t('errors')+' '+s.flags, s.stock,
+            s.media === 'mismatch' && t('media_mismatch'),
+            s.width && !s.length && t('widthOnly'), t('counter')+' '+s.counter].filter(Boolean).join(' · ');
+  }
   if (s.errors) {
     const size = s.width ? s.width+' × '+(s.length || t('continuous'))+' mm' : '';
     return [t('media')+' '+t('media_'+s.media), size, t('statusCode')+' '+s.state,
@@ -339,11 +384,14 @@ const base = '/api/v1/label-printer';
 function updateMode() {
   const brother = $('model').value === 'ql720nw';
   $('brotherOptions').hidden = !brother;
-  if (!brother) $('rawOnly').checked = false;
-  $('status').textContent = t($('rawOnly').checked ? 'tcpCheck' : 'status');
+  const method = $('method').value;
+  document.querySelector('[data-t="snmpHint"]').hidden = method !== 'snmp';
+  document.querySelector('[data-t="rawWarning"]').hidden = method !== 'raw';
+  $('status').textContent = t(($('model').value === 'ql720nw' && $('method').value === 'raw') ? 'tcpCheck' : 'status');
 }
 const settings = () => ({
-  raw_only: $('rawOnly').checked,
+  snmp: $('model').value === 'ql720nw' && $('method').value === 'snmp',
+  raw_only: ($('model').value === 'ql720nw' && $('method').value === 'raw'),
   model: $('model').value, ip: $('ip').value.trim(), port: Number($('port').value), roll: $('roll').value
 });
 let spoolMode = false;
@@ -429,7 +477,7 @@ $('setup').oninput = event => {
   diagnostics('result');
   show('result','');
   show('connection', t('dirty'));
-  if (event.target === $('model')) updateRolls();
+  if (event.target === $('model')) { $('method').value = 'snmp'; updateRolls(); }
   updateMode();
   if (spoolMode) clearPreview();
   else if (event.target === $('roll') || event.target === $('model')) loadPreview();
@@ -461,13 +509,18 @@ $('print').onclick = () => {
   if (!validPrinter() || !previewKey || previewKey !== key()) return;
   const cfg = settings();
   const title = spoolMode ? t('spool')+' #'+$('spoolId').value : t('sample');
-  if (!confirm([t(cfg.raw_only ? 'rawConfirm' : 'send'), title+' · '+cfg.roll, cfg.ip+':'+cfg.port].join('\n'))) return;
+  if (!confirm([t(cfg.raw_only ? 'rawConfirm' : cfg.snmp ? 'snmpConfirm' : 'send'), title+' · '+cfg.roll, cfg.ip+':'+cfg.port].join('\n'))) return;
   const path = spoolMode ? spoolPath('print') : base + '/test/print';
   previewKey = null;
   $('print').disabled = true;
   perform('result', async () => {
     const job = await request(path, 'POST', false, previewId);
     diagnostics('result', job.diagnostics);
+    if (job.counter_before !== undefined) {
+      const note = t(job.counter_after > job.counter_before ? 'counterHint' : 'unconfirmed');
+      show('result', note+' '+t('counter')+' '+job.counter_before+' → '+job.counter_after);
+      return;
+    }
     show('result', t(job.confirmed === false ? 'unconfirmed' : 'sent') + (job.job ? ' #'+job.job : ''));
   }, true);
 };
@@ -480,7 +533,7 @@ async function init() {
     if (cfg) for (const id of ['model','ip','port']) $(id).value = cfg[id];
     updateRolls();
     if (cfg) $('roll').value = cfg.roll;
-    $('rawOnly').checked = cfg?.raw_only === true;
+    $('method').value = cfg?.raw_only ? 'raw' : cfg?.model === 'ql720nw' && !cfg.snmp ? 'raster' : 'snmp';
     updateMode();
     try {
       const presets = await request('/api/v1/labels/presets');

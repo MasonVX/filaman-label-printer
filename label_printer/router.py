@@ -31,10 +31,13 @@ class Settings(BaseModel):
     ip: IPv4Address
     port: int = Field(strict=True, ge=1, le=65535)
     roll: Roll
+    snmp: bool = Field(False, strict=True)
     raw_only: bool = Field(False, strict=True)
 
     @model_validator(mode="after")
     def check_roll(self):
+        if self.snmp and (self.model != "ql720nw" or self.raw_only):
+            raise ValueError("SNMP requires Brother with send-only mode disabled.")
         if self.raw_only and self.model != "ql720nw":
             raise ValueError("Send-only mode requires the Brother QL-720NW.")
         if self.roll not in DRIVERS[self.model].ROLLS:
