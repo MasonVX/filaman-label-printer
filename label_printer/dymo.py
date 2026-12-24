@@ -61,6 +61,7 @@ def run(config, printing=False, image=None):
 
 
 def communicate(conn, config, payload, trace):
+    trace.step("send_query")
     if payload is None:
         return status(conn, 0, trace)
     info = status(conn, 1, trace)

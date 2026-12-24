@@ -103,7 +103,6 @@ def exchange(config, payload, communicate):
     trace = Trace(config)
     try:
         with socket.create_connection((str(config.ip), config.port), timeout=4) as conn:
-            trace.step("send_query")
             result = communicate(conn, config, payload, trace)
             trace.step("done")
             return {**result, "diagnostics": trace.report()}

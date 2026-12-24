@@ -91,6 +91,14 @@ def run(config, printing=False, image=None):
 
 def communicate(conn, config, payload, trace):
     roll = config.roll
+    # Explicit opt-in only. Never resend a timed-out job in another mode.
+    if getattr(config, "raw_only", False):
+        if payload is None:
+            return {"tcp_only": True, "ready": None}
+        trace.step("send_label")
+        conn.sendall(payload)
+        return {"confirmed": False, "message": "Data sent. Printing is unconfirmed."}
+    trace.step("send_query")
     conn.sendall(RASTER + QUERY)
     trace.step("wait_status")
     info = parse(read_packet(conn, time.monotonic() + 5, trace), roll)

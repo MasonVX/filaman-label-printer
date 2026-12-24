@@ -31,9 +31,12 @@ class Settings(BaseModel):
     ip: IPv4Address
     port: int = Field(strict=True, ge=1, le=65535)
     roll: Roll
+    raw_only: bool = Field(False, strict=True)
 
     @model_validator(mode="after")
     def check_roll(self):
+        if self.raw_only and self.model != "ql720nw":
+            raise ValueError("Send-only mode requires the Brother QL-720NW.")
         if self.roll not in DRIVERS[self.model].ROLLS:
             raise ValueError("Select a roll supported by this printer.")
         return self

@@ -120,3 +120,30 @@ class BrotherTests(unittest.TestCase):
         self.assertEqual(trace["received"], 64)
         self.assertTrue(trace["print_started"])
         self.assertTrue(caught.exception.uncertain)
+
+    def test_raw_check_only_connects(self):
+        self.config.raw_only = True
+        result = brother.run(self.config)
+        self.assertTrue(result["tcp_only"])
+        self.assertIsNone(result["ready"])
+        self.conn.sendall.assert_not_called()
+        self.conn.recv.assert_not_called()
+        self.assertFalse(result["diagnostics"]["print_started"])
+
+    def test_raw_sends_one_unconfirmed_job(self):
+        self.config.raw_only = True
+        image = brother.sample(self.config.roll)
+        result = brother.run(self.config, True, image)
+        self.conn.sendall.assert_called_once_with(brother.encode(image, self.config.roll))
+        self.conn.recv.assert_not_called()
+        self.assertFalse(result["confirmed"])
+        self.assertEqual([x["stage"] for x in result["diagnostics"]["steps"]],
+                         ["connect", "send_label"])
+
+    def test_raw_send_failure_is_not_retried(self):
+        self.config.raw_only = True
+        self.conn.sendall.side_effect = TimeoutError()
+        with self.assertRaises(PrinterError) as caught:
+            brother.run(self.config, True)
+        self.assertTrue(caught.exception.uncertain)
+        self.conn.sendall.assert_called_once()

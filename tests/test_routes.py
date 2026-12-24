@@ -46,7 +46,7 @@ class Routes(unittest.TestCase):
         self.client = TestClient(app, base_url="http://test/label-printer/")
         self.addCleanup(self.client.close)
         self.client.headers["scopes"] = "admin:plugins_manage spools:read"
-        self.cfg = dict(ip="192.168.3.15", port=9100, model="550t", roll="99010")
+        self.cfg = dict(ip="192.168.3.15", port=9100, model="550t", roll="99010", raw_only=False)
         self.driver = patch.object(router.dymo, "run", return_value={"job": 42})
         self.run_driver = self.driver.start()
         self.addCleanup(self.driver.stop)
@@ -129,3 +129,13 @@ class Routes(unittest.TestCase):
         self.assertEqual(detail["code"], "timeout")
         self.assertEqual(detail["diagnostics"]["stage"], "connect")
         self.assertEqual(detail["diagnostics"]["target"], "192.168.3.15:9100")
+
+    def test_raw_mode_requires_explicit_brother_opt_in(self):
+        cfg = dict(self.cfg, model="ql720nw", roll="DK-11208")
+        del cfg["raw_only"]
+        self.assertFalse(self.client.put("config", json=cfg).json()["raw_only"])
+        cfg["raw_only"] = True
+        self.assertEqual(self.client.put("config", json=cfg).json(), cfg)
+        self.assertEqual(self.client.get("config").json(), cfg)
+        self.assertEqual(self.client.post("test/print", json=dict(self.cfg, raw_only=True)).status_code, 422)
+        self.run_driver.assert_not_called()
