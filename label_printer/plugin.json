@@ -1,0 +1,14 @@
+{
+  "icon":"icon.svg",
+  "license":"MIT",
+  "homepage":"https://github.com/MasonVX/filaman-label-printer",
+  "plugin_key":"label_printer",
+  "name":"Label Printer",
+  "version":"0.1.0",
+  "author":"MasonVX",
+  "description":"Spulenetiketten und Testdruck für den DYMO LabelWriter 550 Turbo über RAW TCP.",
+  "plugin_type":"integration",
+  "page_url":"/plugin-page/label-printer",
+  "show_in_nav":true,
+  "dependencies":[]
+}

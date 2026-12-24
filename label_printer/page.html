@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Label Printer · FilaMan</title>
+<style>
+:root { color-scheme:dark; --bg:#111613; --panel:#1b231e; --field:#141c17; --text:#edf5f0; --muted:#b0beb5; --line:#36483d; --accent:#68e3b6; --ink:#0c281e; --error:#ff9898; }
+[data-theme=light] { color-scheme:light; --bg:#f4f7f5; --panel:white; --field:#f9fbfa; --text:#17201b; --muted:#52635a; --line:#cbd9d0; --accent:#00734e; --ink:white; --error:#b51e32; }
+* { box-sizing:border-box }
+body { margin:auto; width:min(1024px,calc(100% - 32px)); padding:25px 0 56px; background:var(--bg); color:var(--text); font:15px/1.5 system-ui,sans-serif }
+nav,.brand,.row { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
+a { color:var(--muted); font-weight:600 }
+.brand { color:inherit; margin-right:auto; text-decoration:none; font-size:18px }
+.brand img { border-radius:12px }
+nav button { padding:4px 10px; min-height:32px }
+h1 { margin:30px 0 5px; font-size:clamp(34px,5vw,46px); line-height:1.15; letter-spacing:-.04em }
+h2 { margin:0 auto 0 0; font-size:19px; letter-spacing:-.015em }
+p { color:var(--muted); margin:6px 0 18px }
+small { color:var(--accent); font-weight:700; font-size:12px; letter-spacing:.06em }
+main { display:grid; grid-template-columns:minmax(0, .86fr) minmax(0, 1.14fr); gap:18px }
+fieldset { margin:0; border:1px solid var(--line); padding:22px; background:var(--panel); border-radius:18px; min-width:0 }
+label { display:block; font-size:14px; font-weight:600; margin-top:16px }
+.split { display:grid; grid-template-columns:minmax(0,1fr) 100px; gap:12px }
+#spoolFields .split { grid-template-columns:110px minmax(0,1fr) }
+input,select,button { border:1px solid var(--line); font:inherit; background:var(--field); color:inherit; border-radius:10px; padding:9px 12px; min-height:43px }
+input,select { width:100%; min-width:0; margin-top:6px; font-weight:400 }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+button { font-weight:650; cursor:pointer }
+button:enabled:hover { border-color:var(--accent) }
+button:disabled { opacity:.5; cursor:default }
+.primary { background:var(--accent); color:var(--ink); border-color:transparent }
+.primary:enabled:hover { filter:brightness(1.09) }
+.tabs { display:flex; margin-top:18px; padding:4px; background:var(--field); border-radius:12px }
+.tabs button { flex:1; border:none; color:var(--muted); min-height:36px; padding:6px }
+.tabs [aria-pressed=true] { color:var(--accent); background:var(--panel) }
+.stage { display:grid; place-items:center; min-height:170px; padding:14px; border-radius:12px; text-align:center; font-size:14px; color:var(--muted); margin:18px 0; background-color:var(--field); background-image:radial-gradient(var(--line) .8px, transparent .9px); background-size:12px 12px }
+.stage img { width:100%; max-height:250px; object-fit:contain; border-radius:6px }
+.hint { font-size:13px; margin:9px 0 20px }
+output { display:block; margin-top:14px; font-size:14px; color:var(--accent); overflow-wrap:anywhere }
+output:empty { margin:0 }
+.error { color:var(--error) }
+@media(max-width:800px){ main { grid-template-columns:1fr } fieldset { padding:17px } }
+@media(max-width:440px){ nav { font-size:13px; gap:8px } .brand { gap:6px; font-size:15px } .brand img { width:30px; height:30px } #spoolFields .split { grid-template-columns:1fr; gap:0 } }
+</style>
+</head>
+<body>
+<nav>
+  <a class="brand" href="/"><img src="/logo.png" width="38" height="38" alt=""><b>FilaMan</b></a>
+  <a href="/admin/system" data-t="plugins"></a>
+  <button id="language" type="button">EN</button>
+</nav>
+<h1>Label Printer</h1>
+<p data-t="intro"></p>
+<main>
+<fieldset id="setup" disabled>
+  <div class="row"><h2 data-t="printer"></h2><small>RAW TCP/IP</small></div>
+  <label><span data-t="model"></span><select id="model"><option value="550t">DYMO LabelWriter 550 Turbo</option></select></label>
+  <div class="split">
+    <label><span data-t="ip"></span><input id="ip" required maxlength="15" placeholder="192.168.1.50" inputmode="decimal" autocomplete="off"></label>
+    <label>Port<input type="number" id="port" required min="1" max="65535" value="9100"></label>
+  </div>
+  <label><span data-t="roll"></span>
+    <select id="roll">
+      <option value="99010">99010 · 28 × 89 mm</option>
+      <option value="99012">99012 · 36 × 89 mm</option>
+      <option value="99014">99014 · 54 × 101 mm</option>
+    </select>
+  </label>
+  <p class="hint" data-t="rollHint"></p>
+  <div class="row">
+    <button id="save" class="primary" data-t="save"></button>
+    <button id="status" data-t="status"></button>
+  </div>
+  <output id="connection" aria-live="polite"></output>
+</fieldset>
+<fieldset id="labels" disabled>
+  <div class="row"><h2 data-t="label"></h2><small id="stock"></small></div>
+  <div class="tabs">
+    <button id="sample" aria-pressed="true" data-t="sample"></button>
+    <button id="spool" aria-pressed="false" data-t="spool"></button>
+  </div>
+  <div id="spoolFields" hidden>
+    <div class="split">
+      <label><span data-t="id"></span><input id="spoolId" type="number" required min="1" max="2147483647" placeholder="123"></label>
+      <label><span data-t="preset"></span><select id="preset">
+        <option value="" data-t="selected"></option><option value="0" data-t="standard"></option>
+      </select></label>
+    </div>
+    <output id="presetNote"></output>
+  </div>
+  <div class="stage">
+    <img id="image" alt="" hidden>
+    <span id="placeholder" data-t="empty"></span>
+  </div>
+  <div class="row">
+    <button id="preview" data-t="preview"></button>
+    <button id="print" class="primary" disabled data-t="print"></button>
+  </div>
+  <output id="result" aria-live="polite"></output>
+</fieldset>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const strings = {
+  plugins: ['Plugins verwalten','Manage plugins'],
+  intro: ['Prüfe die Verbindung oder drucke ein einzelnes Etikett über das lokale Netzwerk.',
+          'Check the connection or print a single label over your local network.'],
+  printer: ['Netzwerkdrucker','Network printer'], model: ['Modell','Model'],
+  ip: ['Private IPv4-Adresse','Private IPv4 address'], roll: ['Eingelegte Rolle','Loaded roll'],
+  rollHint: ['Vergleiche die Nummer mit der eingelegten Rolle. Der Druck verwendet die sichtbaren Einstellungen, auch vor dem Speichern.',
+             'Check the number against the loaded roll. Printing uses the settings shown, even before saving.'],
+  save: ['Speichern','Save'], status: ['Status prüfen','Check status'], label: ['Etikett','Label'],
+  sample: ['Muster','Sample'], spool: ['Spule','Spool'], id: ['Spulen-ID','Spool ID'],
+  preset: ['Vorlage','Preset'], selected: ['Aktuelle FilaMan-Auswahl','Current FilaMan selection'],
+  standard: ['Standard','Default'], empty: ['Lade zuerst die Vorschau.','Load the preview first.'],
+  preview: ['Vorschau laden','Load preview'], print: ['1 Etikett drucken','Print 1 label'],
+  saved: ['Druckereinstellungen gespeichert.','Printer settings saved.'],
+  busy: ['Bitte warten …','Please wait …'], ready: ['Bereit','Ready'], blocked: ['Nicht bereit','Not ready'],
+  head: ['Druckkopf','Print head'], media: ['Rolle','Roll'],
+  send: ['Ein Etikett drucken?', 'Print one label?'],
+  sent: ['Auftrag übertragen. Bitte das Ergebnis am Drucker prüfen.', 'Job sent. Check the result at the printer.'],
+  uncertain: ['Vor einem weiteren Versuch den Drucker prüfen.', 'Check the printer before trying again.'],
+  failed: ['Anfrage fehlgeschlagen.', 'Request failed.'],
+  denied: ['Berechtigung fehlt oder Sitzung abgelaufen.', 'Permission denied or session expired.'],
+  invalid: ['Eingaben prüfen. Verwende eine private IPv4-Adresse.', 'Check your entries. Use a private IPv4 address.'],
+  unavailable: ['Eigene Vorlagen konnten nicht geladen werden.', 'Could not load saved presets.'],
+  dirty: ['Änderungen noch nicht gespeichert.', 'Changes have not been saved yet.']
+};
+let lang = localStorage.getItem('lang') || navigator.language;
+const t = key => strings[key][lang.startsWith('de') ? 0 : 1];
+function translate() {
+  lang = lang.startsWith('de') ? 'de' : 'en';
+  document.documentElement.lang = lang;
+  document.querySelectorAll('[data-t]').forEach(node => node.textContent = t(node.dataset.t));
+  $('language').textContent = lang === 'de' ? 'EN' : 'DE';
+  $('image').alt = t('label');
+}
+document.documentElement.dataset.theme = localStorage.getItem('theme') || 'brand';
+$('language').onclick = () => {
+  lang = lang === 'de' ? 'en' : 'de';
+  localStorage.setItem('lang', lang);
+  translate();
+};
+translate();
+
+const base = '/api/v1/label-printer';
+const settings = () => ({
+  model: $('model').value, ip: $('ip').value.trim(), port: Number($('port').value), roll: $('roll').value
+});
+let spoolMode = false;
+let previewKey = null;
+let previewId = null;
+const key = () => JSON.stringify([settings(), spoolMode, $('spoolId').value, $('preset').value]);
+function show(id, text, failed=false) {
+  $(id).textContent = text;
+  $(id).className = failed ? 'error' : '';
+}
+function freeze(value) {
+  $('setup').disabled = $('labels').disabled = $('language').disabled = value;
+}
+function clearPreview() {
+  if ($('image').src) URL.revokeObjectURL($('image').src);
+  $('image').removeAttribute('src');
+  $('image').hidden = $('print').disabled = true;
+  $('placeholder').hidden = false;
+  previewKey = previewId = null;
+  show('result','');
+  $('stock').textContent = $('roll').value + ' · 300 DPI';
+}
+async function request(path, method='GET', png=false, verifiedId=null) {
+  const options = {method, credentials:'same-origin', cache:'no-store', redirect:'error'};
+  if (method !== 'GET') {
+    const csrf = document.cookie.split('; ').find(v => v.startsWith('csrf_token='));
+    options.headers = {'Content-Type':'application/json', 'X-CSRF-Token':decodeURIComponent(csrf?.slice(11) || '')};
+    if (verifiedId) options.headers['X-Preview-Id'] = verifiedId;
+    options.body = JSON.stringify(settings());
+  }
+  const response = await fetch(path, options);
+  if (!response.ok) {
+    const {detail} = await response.json().catch(() => ({}));
+    if ([401,403].includes(response.status)) throw Error(t('denied'));
+    throw Error((typeof detail === 'string' ? detail : detail?.message) ||
+                (response.status === 422 ? t('invalid') : t('failed')));
+  }
+  if (png) {
+    previewId = spoolMode ? response.headers.get('X-Preview-Id') : null;
+    if (spoolMode && !previewId) throw Error(t('failed'));
+    return response.blob();
+  }
+  return response.json();
+}
+async function perform(id, work, sending=false) {
+  freeze(true);
+  show(id, t('busy'));
+  try { await work(); }
+  catch (error) {
+    show(id, (error.message || t('failed')) + (sending ? ' ' + t('uncertain') : ''), true);
+  } finally { freeze(false); }
+}
+function spoolPath(action) {
+  const query = new URLSearchParams();
+  if (action === 'preview') query.set('roll', $('roll').value);
+  if ($('preset').value) query.set('preset_id', $('preset').value);
+  return base + '/spool/' + Number($('spoolId').value) + '/' + action + (query.size ? '?' + query : '');
+}
+function loadPreview() {
+  clearPreview();
+  if (spoolMode && !$('spoolId').reportValidity()) return;
+  return perform('result', async () => {
+    const path = spoolMode ? spoolPath('preview') : base + '/preview/' + $('roll').value;
+    $('image').src = URL.createObjectURL(await request(path,'GET',true));
+    await $('image').decode();
+    $('image').hidden = $('print').disabled = false;
+    $('placeholder').hidden = true;
+    previewKey = key();
+    show('result','');
+  });
+}
+function validPrinter() {
+  return $('ip').reportValidity() && $('port').reportValidity();
+}
+$('setup').oninput = event => {
+  show('connection', t('dirty'));
+  if (event.target === $('roll') && !spoolMode) loadPreview();
+  else if (spoolMode || event.target === $('roll')) clearPreview();
+  else if (previewKey) previewKey = key();
+};
+$('spoolFields').oninput = clearPreview;
+function mode(useSpool) {
+  spoolMode = useSpool;
+  $('sample').setAttribute('aria-pressed',String(!useSpool));
+  $('spool').setAttribute('aria-pressed',String(useSpool));
+  $('spoolFields').hidden = !useSpool;
+  if (useSpool) clearPreview();
+  else loadPreview();
+}
+$('sample').onclick = () => mode(false);
+$('spool').onclick = () => mode(true);
+$('preview').onclick = loadPreview;
+$('save').onclick = () => validPrinter() && perform('connection', async () => {
+  await request(base + '/config', 'PUT');
+  show('connection',t('saved'));
+});
+$('status').onclick = () => validPrinter() && perform('connection', async () => {
+  const s = await request(base + '/test/status', 'POST');
+  show('connection', [t(s.ready ? 'ready' : 'blocked'), t('media')+' '+s.media,
+    'Status '+s.state, t('head')+' '+s.head].join(' · '), !s.ready);
+});
+$('print').onclick = () => {
+  if (!validPrinter() || !previewKey || previewKey !== key()) return;
+  const cfg = settings();
+  const title = spoolMode ? t('spool')+' #'+$('spoolId').value : t('sample');
+  if (!confirm([t('send'), title+' · '+cfg.roll, cfg.ip+':'+cfg.port].join('\n'))) return;
+  const path = spoolMode ? spoolPath('print') : base + '/test/print';
+  previewKey = null;
+  $('print').disabled = true;
+  perform('result', async () => {
+    const job = await request(path, 'POST', false, previewId);
+    show('result', t('sent') + (job.job ? ' #'+job.job : ''));
+  }, true);
+};
+async function init() {
+  freeze(true);
+  try {
+    const me = await request('/api/v1/me').catch(() => null);
+    if (['de','en'].includes(me?.language)) { lang=me.language; translate(); }
+    const cfg = await request(base + '/config');
+    if (cfg) for (const id of ['model','ip','port','roll']) $(id).value = cfg[id];
+    try {
+      const presets = await request('/api/v1/labels/presets');
+      for (const p of presets) {
+        const size = p.width_mm && p.height_mm ? ' · '+p.width_mm+' × '+p.height_mm+' mm' : '';
+        $('preset').add(new Option(p.name+size, p.id));
+      }
+    } catch { show('presetNote',t('unavailable'),true); }
+    await loadPreview();
+  } catch (error) {
+    show('connection',error.message,true);
+    $('language').disabled = false;
+  }
+}
+init();
+</script>
+</body>
+</html>
