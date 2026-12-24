@@ -39,7 +39,7 @@ Each confirmation sends one job. There is no automatic printing on spool creatio
 
 ## Languages
 
-The interface follows your FilaMan language and falls back to English. Use **DE** or **EN** to override it for this plugin in your browser. This leaves your global FilaMan preference unchanged.
+Label Printer uses your FilaMan profile language. It reads FilaMan’s cached language while the profile loads or if the profile is unavailable. Unsupported languages fall back to English. After changing your language in FilaMan, reopen the plugin to apply it.
 
 The English and German dictionaries live in `label_printer/page.html`. Use the English keys as the reference when adding translations. The API returns stable error codes and English messages. The interface translates the codes, including media states and printer errors. FilaMan supplies preset names and label content.
 
@@ -56,10 +56,10 @@ python scripts/build_release.py
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.1.1.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.1.2.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.1.1`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.1.2`. The release job publishes the tested ZIP and checksum.
 
 ## References
 

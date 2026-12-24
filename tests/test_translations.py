@@ -22,6 +22,12 @@ class TranslationTests(unittest.TestCase):
         keys = re.findall(r'data-t="([^"]+)"|\bt\(\x27(\w+)\x27\)', self.page)
         self.assertFalse({a or b for a, b in keys} - english.keys())
 
+    def test_language_is_managed_by_filaman(self):
+        self.assertIn("/api/v1/me", self.page)
+        self.assertNotIn("label_printer.language", self.page)
+        self.assertNotIn('id="language"', self.page)
+        self.assertNotIn("localStorage.setItem", self.page)
+
     def test_driver_messages(self):
         for code, message in ERRORS.items():
             self.assertEqual(self.catalog["en"][code], message)

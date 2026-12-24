@@ -48,7 +48,6 @@ output:empty { margin:0 }
 <nav>
   <a class="brand" href="/"><img src="/logo.png" width="38" height="38" alt=""><b>FilaMan</b></a>
   <a href="/admin/system" data-t="plugins"></a>
-  <button id="language" type="button">DE</button>
 </nav>
 <h1>Label Printer</h1>
 <p data-t="intro"></p>
@@ -141,7 +140,6 @@ const strings = {
     "locked": "Another printer operation is in progress.",
     "stale": "The label changed. Reload the preview.",
     "privateIp": "Enter a private IPv4 address.",
-    "switchLanguage": "Switch to German",
     "statusCode": "Status",
     "incomplete": "Incomplete response from the DYMO printer.",
     "invalid_status": "Invalid DYMO status response.",
@@ -200,7 +198,6 @@ const strings = {
     "locked": "Ein anderer Druckervorgang läuft bereits.",
     "stale": "Das Etikett hat sich geändert. Lade die Vorschau neu.",
     "privateIp": "Gib eine private IPv4-Adresse ein.",
-    "switchLanguage": "Auf Englisch wechseln",
     "statusCode": "Status",
     "incomplete": "Unvollständige Antwort vom DYMO-Drucker.",
     "invalid_status": "Ungültige DYMO-Statusantwort.",
@@ -223,10 +220,8 @@ const strings = {
     "media_rejected": "nicht akzeptiert"
   }
 };
-const languageKey = 'label_printer.language';
-let lang = localStorage.getItem(languageKey) || localStorage.getItem('lang') || 'en';
+let lang = 'en';
 const t = key => strings[lang]?.[key] ?? strings.en[key] ?? key;
-const messages = new Map();
 function statusText(s) {
   return [t('media')+' '+t('media_'+s.media), t('statusCode')+' '+s.state,
           t('head')+' '+s.head].join(' · ');
@@ -237,22 +232,15 @@ function errorText(error, sending=false) {
   return [message, d?.status && statusText(d.status),
           (d?.uncertain || (sending && !d)) && t('uncertain')].filter(Boolean).join(' ');
 }
-function translate() {
-  lang = lang.startsWith('de') ? 'de' : 'en';
+function translate(locale) {
+  const language = String(locale || '').toLowerCase().split(/[-_]/)[0];
+  lang = Object.hasOwn(strings, language) ? language : 'en';
   document.documentElement.lang = lang;
   document.querySelectorAll('[data-t]').forEach(node => node.textContent = t(node.dataset.t));
-  $('language').textContent = lang === 'de' ? 'EN' : 'DE';
-  $('language').setAttribute('aria-label', t('switchLanguage'));
-  for (const [id, render] of messages) $(id).textContent = render();
   $('image').alt = t('label');
 }
 document.documentElement.dataset.theme = localStorage.getItem('theme') || 'brand';
-$('language').onclick = () => {
-  lang = lang === 'de' ? 'en' : 'de';
-  localStorage.setItem(languageKey, lang);
-  translate();
-};
-translate();
+translate(localStorage.getItem('lang'));
 
 const base = '/api/v1/label-printer';
 const settings = () => ({
@@ -263,13 +251,11 @@ let previewKey = null;
 let previewId = null;
 const key = () => JSON.stringify([settings(), spoolMode, $('spoolId').value, $('preset').value]);
 function show(id, text, failed=false) {
-  const render = typeof text === 'function' ? text : () => text;
-  messages.set(id, render);
-  $(id).textContent = render();
+  $(id).textContent = text;
   $(id).className = failed ? 'error' : '';
 }
 function freeze(value) {
-  $('setup').disabled = $('labels').disabled = $('language').disabled = value;
+  $('setup').disabled = $('labels').disabled = value;
 }
 function clearPreview() {
   if ($('image').src) URL.revokeObjectURL($('image').src);
@@ -307,10 +293,10 @@ async function request(path, method='GET', png=false, verifiedId=null) {
 }
 async function perform(id, work, sending=false) {
   freeze(true);
-  show(id, () => t('busy'));
+  show(id, t('busy'));
   try { await work(); }
   catch (error) {
-    show(id, () => errorText(error, sending), true);
+    show(id, errorText(error, sending), true);
   } finally { freeze(false); }
 }
 function spoolPath(action) {
@@ -336,7 +322,7 @@ function validPrinter() {
   return $('ip').reportValidity() && $('port').reportValidity();
 }
 $('setup').oninput = event => {
-  show('connection', () => t('dirty'));
+  show('connection', t('dirty'));
   if (event.target === $('roll') && !spoolMode) loadPreview();
   else if (spoolMode || event.target === $('roll')) clearPreview();
   else if (previewKey) previewKey = key();
@@ -355,11 +341,11 @@ $('spool').onclick = () => mode(true);
 $('preview').onclick = loadPreview;
 $('save').onclick = () => validPrinter() && perform('connection', async () => {
   await request(base + '/config', 'PUT');
-  show('connection',() => t('saved'));
+  show('connection', t('saved'));
 });
 $('status').onclick = () => validPrinter() && perform('connection', async () => {
   const s = await request(base + '/test/status', 'POST');
-  show('connection', () => t(s.ready ? 'ready' : 'blocked')+' · '+statusText(s), !s.ready);
+  show('connection', t(s.ready ? 'ready' : 'blocked')+' · '+statusText(s), !s.ready);
 });
 $('print').onclick = () => {
   if (!validPrinter() || !previewKey || previewKey !== key()) return;
@@ -371,14 +357,14 @@ $('print').onclick = () => {
   $('print').disabled = true;
   perform('result', async () => {
     const job = await request(path, 'POST', false, previewId);
-    show('result', () => t('sent') + (job.job ? ' #'+job.job : ''));
+    show('result', t('sent') + (job.job ? ' #'+job.job : ''));
   }, true);
 };
 async function init() {
   freeze(true);
   try {
     const me = await request('/api/v1/me').catch(() => null);
-    if (!localStorage.getItem(languageKey) && ['de','en'].includes(me?.language)) { lang=me.language; translate(); }
+    if (me?.language) translate(me.language);
     const cfg = await request(base + '/config');
     if (cfg) for (const id of ['model','ip','port','roll']) $(id).value = cfg[id];
     try {
@@ -387,11 +373,10 @@ async function init() {
         const size = p.width_mm && p.height_mm ? ' · '+p.width_mm+' × '+p.height_mm+' mm' : '';
         $('preset').add(new Option(p.name+size, p.id));
       }
-    } catch { show('presetNote',() => t('unavailable'),true); }
+    } catch { show('presetNote', t('unavailable'),true); }
     await loadPreview();
   } catch (error) {
-    show('connection', () => errorText(error), true);
-    $('language').disabled = false;
+    show('connection', errorText(error), true);
   }
 }
 init();
