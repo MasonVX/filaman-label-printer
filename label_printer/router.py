@@ -9,25 +9,34 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Response, Header, Request, Query
 from starlette.concurrency import run_in_threadpool
 from PIL import Image, ImageOps
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.api.deps import RequirePermission, DBSession
 from app.core.config import DATA_DIR
-from . import dymo
+from . import brother, dymo
+from .common import PrinterError, dots
 
 router = APIRouter(prefix="/label-printer", dependencies=[RequirePermission("admin:plugins_manage")])
 STATE = DATA_DIR / "plugin_state" / "label_printer.json"
 
 
-Roll = Literal["99010", "99012", "99014"]
+DRIVERS = {"550t": dymo, "ql720nw": brother}
+BY_ROLL = {roll: driver for driver in DRIVERS.values() for roll in driver.ROLLS}
+Roll = Literal[*BY_ROLL]
 
 
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    model: Literal["550t"]
+    model: Literal[*DRIVERS]
     ip: IPv4Address
     port: int = Field(strict=True, ge=1, le=65535)
     roll: Roll
+
+    @model_validator(mode="after")
+    def check_roll(self):
+        if self.roll not in DRIVERS[self.model].ROLLS:
+            raise ValueError("Select a roll supported by this printer.")
+        return self
 
     @field_validator("ip", mode="before")
     @classmethod
@@ -57,7 +66,7 @@ def save(settings: Settings):
 
 @router.get("/preview/{roll}")
 def preview(roll: Roll):
-    return png(dymo.sample(roll))
+    return png(BY_ROLL[roll].sample(roll))
 
 
 def png(image):
@@ -79,8 +88,8 @@ def dispatch(settings, printing, image=None):
         except BlockingIOError:
             raise HTTPException(409, {"code": "locked", "message": "Another printer operation is in progress."})
         try:
-            return dymo.run(settings, printing, image=image)
-        except dymo.PrinterError as exc:
+            return DRIVERS[settings.model].run(settings, printing, image=image)
+        except PrinterError as exc:
             raise HTTPException(502, {
                 "code": exc.code, "message": str(exc),
                 "status": exc.status, "uncertain": exc.uncertain,
@@ -88,8 +97,8 @@ def dispatch(settings, printing, image=None):
 
 
 def fit(source, roll):
-    canvas = Image.new("1", dymo.image_size(roll), 1)
-    margin = dymo.dots(3)
+    canvas = Image.new("1", BY_ROLL[roll].image_size(roll), 1)
+    margin = dots(3)
     box = (canvas.width - 2*margin, canvas.height - 2*margin)
     fitted = ImageOps.contain(source.convert("L"), box, Image.Resampling.LANCZOS)
     black_white = fitted.point(lambda pixel: 255 if pixel >= 180 else 0, mode="1")

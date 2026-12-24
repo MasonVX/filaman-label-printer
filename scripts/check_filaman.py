@@ -47,6 +47,9 @@ async def check(archive):
         image, token = await render(*args)
         assert image.getextrema() == (0, 255)
         assert (await render(*args))[1] == token
+        for stock in ("DK-11201", "DK-11208", "DK-11202", "DK-22205"):
+            preview, _ = await render(*args[:4], stock, 0)
+            assert preview.getextrema() == (0, 255)
         if len(sys.argv) > 2:
             image.save(sys.argv[2])
         print("Spool preview OK", image.size)

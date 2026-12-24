@@ -54,17 +54,13 @@ output:empty { margin:0 }
 <main>
 <fieldset id="setup" disabled>
   <div class="row"><h2 data-t="printer"></h2><small>RAW TCP/IP</small></div>
-  <label><span data-t="model"></span><select id="model"><option value="550t">DYMO LabelWriter 550 Turbo</option></select></label>
+  <label><span data-t="model"></span><select id="model"><option value="550t">DYMO LabelWriter 550 Turbo</option><option value="ql720nw">Brother QL-720NW</option></select></label>
   <div class="split">
     <label><span data-t="ip"></span><input id="ip" required maxlength="15" placeholder="192.168.1.50" inputmode="decimal" autocomplete="off"></label>
     <label>Port<input type="number" id="port" required min="1" max="65535" value="9100"></label>
   </div>
   <label><span data-t="roll"></span>
-    <select id="roll">
-      <option value="99010">99010 · 28 × 89 mm</option>
-      <option value="99012">99012 · 36 × 89 mm</option>
-      <option value="99014">99014 · 54 × 101 mm</option>
-    </select>
+    <select id="roll"></select>
   </label>
   <p class="hint" data-t="rollHint"></p>
   <div class="row">
@@ -141,8 +137,8 @@ const strings = {
     "stale": "The label changed. Reload the preview.",
     "privateIp": "Enter a private IPv4 address.",
     "statusCode": "Status",
-    "incomplete": "Incomplete response from the DYMO printer.",
-    "invalid_status": "Invalid DYMO status response.",
+    "incomplete": "Incomplete response from the printer.",
+    "invalid_status": "Invalid printer status response.",
     "wrong_size": "The label does not fit the selected roll.",
     "printer_busy": "The printer is busy or waking up.",
     "not_ready": "The printer is not ready.",
@@ -159,7 +155,12 @@ const strings = {
     "media_low": "low",
     "media_ready": "ready",
     "media_jammed": "paper jam",
-    "media_rejected": "rejected"
+    "media_rejected": "rejected",
+    "wrong_model": "Expected a Brother QL-720NW status response.",
+    "roll_mismatch": "The loaded roll does not match the selected profile.",
+    "media_mismatch": "wrong roll",
+    "continuous": "continuous",
+    "errors": "Error flags"
   },
   "de": {
     "plugins": "Plugins verwalten",
@@ -199,8 +200,8 @@ const strings = {
     "stale": "Das Etikett hat sich geändert. Lade die Vorschau neu.",
     "privateIp": "Gib eine private IPv4-Adresse ein.",
     "statusCode": "Status",
-    "incomplete": "Unvollständige Antwort vom DYMO-Drucker.",
-    "invalid_status": "Ungültige DYMO-Statusantwort.",
+    "incomplete": "Unvollständige Druckerantwort.",
+    "invalid_status": "Ungültige Druckerantwort.",
     "wrong_size": "Das Etikett passt nicht zur gewählten Rolle.",
     "printer_busy": "Der Drucker ist beschäftigt oder wacht gerade auf.",
     "not_ready": "Der Drucker ist nicht bereit.",
@@ -217,12 +218,31 @@ const strings = {
     "media_low": "wenig Vorrat",
     "media_ready": "bereit",
     "media_jammed": "Papierstau",
-    "media_rejected": "nicht akzeptiert"
+    "media_rejected": "nicht akzeptiert",
+    "wrong_model": "Keine passende Antwort vom Brother QL-720NW.",
+    "roll_mismatch": "Die eingelegte Rolle passt nicht zum gewählten Profil.",
+    "media_mismatch": "falsche Rolle",
+    "continuous": "endlos",
+    "errors": "Fehlercodes"
   }
 };
 let lang = 'en';
 const t = key => strings[lang]?.[key] ?? strings.en[key] ?? key;
+const profiles = {
+  '550t': {'99010':'28 × 89', '99012':'36 × 89', '99014':'54 × 101'},
+  ql720nw: {'DK-11201':'29 × 90', 'DK-11208':'38 × 90', 'DK-11202':'62 × 100', 'DK-22205':'62 × 100'}
+};
+function updateRolls() {
+  const options = Object.entries(profiles[$('model').value]).map(([id, size]) =>
+    new Option(id+' · '+size+' mm'+(id==='DK-22205' ? ' ('+t('continuous')+')' : ''), id));
+  $('roll').replaceChildren(...options);
+}
 function statusText(s) {
+  if (s.errors) {
+    const size = s.width ? s.width+' × '+(s.length || t('continuous'))+' mm' : '';
+    return [t('media')+' '+t('media_'+s.media), size, t('statusCode')+' '+s.state,
+            s.errors.some(Boolean) && t('errors')+' '+s.errors.join('/')].filter(Boolean).join(' · ');
+  }
   return [t('media')+' '+t('media_'+s.media), t('statusCode')+' '+s.state,
           t('head')+' '+s.head].join(' · ');
 }
@@ -323,8 +343,9 @@ function validPrinter() {
 }
 $('setup').oninput = event => {
   show('connection', t('dirty'));
-  if (event.target === $('roll') && !spoolMode) loadPreview();
-  else if (spoolMode || event.target === $('roll')) clearPreview();
+  if (event.target === $('model')) updateRolls();
+  if (spoolMode) clearPreview();
+  else if (event.target === $('roll') || event.target === $('model')) loadPreview();
   else if (previewKey) previewKey = key();
 };
 $('spoolFields').oninput = clearPreview;
@@ -366,7 +387,9 @@ async function init() {
     const me = await request('/api/v1/me').catch(() => null);
     if (me?.language) translate(me.language);
     const cfg = await request(base + '/config');
-    if (cfg) for (const id of ['model','ip','port','roll']) $(id).value = cfg[id];
+    if (cfg) for (const id of ['model','ip','port']) $(id).value = cfg[id];
+    updateRolls();
+    if (cfg) $('roll').value = cfg.roll;
     try {
       const presets = await request('/api/v1/labels/presets');
       for (const p of presets) {

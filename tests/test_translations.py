@@ -3,7 +3,8 @@ import re
 import unittest
 from pathlib import Path
 
-from label_printer.dymo import ERRORS, MEDIA
+from label_printer.common import ERRORS
+from label_printer.dymo import MEDIA
 
 
 class TranslationTests(unittest.TestCase):

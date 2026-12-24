@@ -1,8 +1,8 @@
 # FilaMan Label Printer
 
-Preview and print a single label from FilaMan on a **DYMO LabelWriter 550 Turbo**. You can print a sample or use an existing spool and one of your saved FilaMan presets. The FilaMan server sends the job directly to the printer over RAW TCP.
+Preview and print a single label from FilaMan on a **DYMO LabelWriter 550 Turbo or Brother QL-720NW**. You can print a sample or use an existing spool and one of your saved FilaMan presets. The FilaMan server sends the job directly to the printer over RAW TCP.
 
-**Hardware validation is still pending.** The driver has been tested with simulated printer responses. A successful transfer does not confirm that a label came out. Check the physical result before printing again.
+**Hardware validation is still pending.** Both drivers have been tested with simulated printer responses. A successful transfer does not confirm that a label came out. Check the physical result before printing again.
 
 ## Requirements
 
@@ -20,14 +20,18 @@ The integration test uses FilaMan 3.14.2 on macOS. The plugin calls the FilaMan 
 
 ## Print your first label
 
-1. Select the DYMO LabelWriter 550 Turbo. Enter the printer’s IP address and RAW port. The default is `9100`. Check the port against your existing printer queue.
-2. Select the roll that matches the package number and save the settings. The plugin checks the media status. You need to verify the roll number yourself.
+1. Select the DYMO LabelWriter 550 Turbo or Brother QL-720NW. Enter the printer’s IP address and RAW port. The default is `9100`. Check the port against your existing printer queue.
+2. Select the roll that matches the package number and save the settings. Verify the DYMO roll number manually. For Brother, the plugin checks the printer model, media type and dimensions before sending the job. The printer cuts each label automatically.
 
-| DYMO roll | Width × length |
+| Roll | Width × length |
 | --- | --- |
 | 99010 | 28 × 89 mm |
 | 99012 | 36 × 89 mm |
 | 99014 | 54 × 101 mm |
+| Brother DK-11201 | 29 × 90 mm |
+| Brother DK-11208 | 38 × 90 mm |
+| Brother DK-11202 | 62 × 100 mm |
+| Brother DK-22205 | 62 mm continuous, fixed 100 mm cut |
 
 3. Select **Check status**. This does not feed a label. If the check times out, verify the IP address, port, firewall rules and support for two-way communication.
 4. Review the **Sample** preview and confirm **Print 1 label** once. Check alignment, margins and paper feed. The QR code should read `FilaMan TEST`.
@@ -56,13 +60,14 @@ python scripts/build_release.py
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.1.2.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.2.0.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.1.2`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.2.0`. The release job publishes the tested ZIP and checksum.
 
 ## References
 
+- [Brother QL-720NW Raster Command Reference](https://download.brother.com/welcome/docp000698/cv_ql600710720_eng_raster_102.pdf)
 - [FilaMan label API](https://github.com/Fire-Devils/filaman-system/blob/main/docs/label-api.md)
 - [DYMO LabelWriter 550 Series Technical Reference](https://download.dymo.com/dymo/user-guides/LabelWriter/LW550Series/LW%20550%20Technical%20Reference.pdf)
 - [DYMO Linux driver](https://github.com/dymosoftware/Drivers/tree/main/LW5xx_Linux/src/lw)

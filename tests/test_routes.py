@@ -107,3 +107,15 @@ class Routes(unittest.TestCase):
         self.assertTrue(detail["uncertain"])
         self.assertIn("Check the printer", detail["message"])
         self.run_driver.assert_called_once()
+
+    def test_brother_config_preview_and_dispatch(self):
+        cfg = dict(self.cfg, model="ql720nw", roll="DK-11208")
+        self.assertEqual(self.client.put("config", json=cfg).json(), cfg)
+        preview = self.client.get("preview/DK-11208")
+        self.assertEqual(Image.open(io.BytesIO(preview.content)).size, (991, 413))
+        with patch.object(self.api.brother, "run", return_value={"ready": True}) as driver:
+            self.assertEqual(self.client.post("test/status", json=cfg).status_code, 200)
+            for invalid in [dict(cfg, model="550t"), dict(cfg, roll="99010")]:
+                self.assertEqual(self.client.post("test/print", json=invalid).status_code, 422)
+            driver.assert_called_once()
+        self.run_driver.assert_not_called()
