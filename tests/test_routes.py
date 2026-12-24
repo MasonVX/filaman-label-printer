@@ -147,3 +147,34 @@ class Routes(unittest.TestCase):
         cfg = dict(self.cfg, model="ql720nw", roll="DK-22205", snmp=True)
         self.assertEqual(self.client.put("config", json=cfg).json(), cfg)
         self.assertEqual(self.client.get("config").json(), cfg)
+
+    def test_sample_rechecks_snmp_and_sends_only_when_ready(self):
+        from test_snmp import response
+        from label_printer import snmp
+        cfg = dict(self.cfg, model="ql720nw", roll="DK-22205", snmp=True)
+        rid = b"\x01\0\0\0"
+        with patch.object(snmp, "socket") as udp, patch("socket.create_connection") as tcp, \
+                patch.object(snmp.secrets, "randbelow", return_value=0), \
+                patch.object(snmp.time, "sleep"):
+            sock = udp.socket.return_value.__enter__.return_value
+            sock.recv.side_effect = [
+                response(rid), response(rid, state=4), response(rid, stock=b'29mm'),
+                response(rid), response(rid, counter=399)]
+            self.assertTrue(self.client.post("test/status", json=cfg).json()["ready"])
+            for reason in ("not_ready", "roll_mismatch"):
+                failure = self.client.post("test/print", json=cfg)
+                self.assertEqual(failure.status_code, 502)
+                self.assertEqual(failure.json()["detail"]["code"], reason)
+                self.assertFalse(failure.json()["detail"]["diagnostics"]["print_started"])
+                tcp.assert_not_called()
+            result = self.client.post("test/print", json=cfg)
+            self.assertEqual(result.status_code, 200, result.text)
+            job = result.json()
+            self.assertEqual((job["counter_before"], job["counter_after"]), (398, 399))
+            self.assertEqual([s["stage"] for s in job["diagnostics"]["steps"]],
+                             ["snmp_status", "connect", "send_label", "snmp_counter"])
+            tcp.assert_called_once()
+            conn = tcp.return_value.__enter__.return_value
+            driver = self.api.brother
+            conn.sendall.assert_called_once_with(driver.encode(driver.sample(cfg["roll"]), cfg["roll"]))
+            conn.recv.assert_not_called()

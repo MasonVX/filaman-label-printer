@@ -1,0 +1,66 @@
+// Exercise the same iframe policy as FilaMan plugin-view. No printer or live server.
+const { chromium } = require('playwright-core');
+const assert = require('node:assert/strict');
+
+(async () => {
+  const browser = await chromium.launch({channel:'chrome', headless:true});
+  try {
+    const page = await browser.newPage({viewport:{width:390,height:800}});
+    page.setDefaultTimeout(4000);
+    const jobs = [], errors = [];
+    let blocked = true;
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', m => { if (/confirm|allow-modals/.test(m.text())) errors.push(m.text()); });
+    await page.route('**/*', async route => {
+      const req = route.request(), path = new URL(req.url()).pathname;
+      if (path === '/') return route.fulfill({contentType:'text/html', body:
+        '<iframe style="width:360px;height:740px" sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-downloads allow-popups-to-escape-sandbox" src="/plugin-page/label-printer"></iframe>'});
+      if (path === '/plugin-page/label-printer') return route.fulfill({path:'label_printer/page.html',contentType:'text/html'});
+      if (path.endsWith('/me')) return route.fulfill({json:{language:'de'}});
+      if (path.endsWith('/config')) return route.fulfill({json:{model:'ql720nw',ip:'192.168.10.8',port:9100,roll:'DK-22205',snmp:true}});
+      if (path.includes('/preview') || path.endsWith('.png')) return route.fulfill({
+        contentType:'image/svg+xml', headers:{'X-Preview-Id':'id7'},
+        body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="62"/>'});
+      if (path.endsWith('/print')) {
+        jobs.push([path, req.postDataJSON().snmp, req.headers()['x-preview-id']]);
+        if (blocked) return route.fulfill({status:502,json:{detail:{code:'roll_mismatch',diagnostics:{
+          stage:'snmp_status',target:'192.168.10.8:161 UDP',steps:[],received:100,stage_ms:8,elapsed_ms:8,print_started:false}}}});
+        return route.fulfill({json:{counter_before:398,counter_after:399,confirmed:false}});
+      }
+      return route.fulfill({json:[]});
+    });
+    await page.goto('http://test.local/');
+    const f = page.frameLocator('iframe'), el = id => f.locator('#'+id);
+    await el('print').click();
+    await el('confirmation').waitFor();
+    assert.match(await el('destination').textContent(), /DK-22205/);
+    await page.keyboard.press('Escape');
+    await el('confirmation').waitFor({state:'hidden'});
+    await el('print').click();
+    assert.deepEqual(errors, []);
+    assert.equal(jobs.length, 0);
+    await el('cancelPrint').click();
+    assert.equal(jobs.length, 0);
+    await el('print').click();
+    await el('confirmPrint').click();
+    await el('resultTrace').getByText(/Kein Etikett gesendet/).waitFor();
+    assert.deepEqual(jobs, [['/api/v1/label-printer/test/print',true,undefined]]);
+    blocked = false;
+    await el('preview').click();
+    await el('print').click();
+    await el('confirmPrint').click();
+    await f.getByText(/398 → 399/).waitFor();
+    assert.equal(jobs.length,2);
+    assert(await el('print').isDisabled());
+    await el('spool').click();
+    await el('spoolId').fill('7');
+    await el('preview').click();
+    await el('print').click();
+    await el('confirmPrint').click();
+    await f.getByText(/398 → 399/).waitFor();
+    assert.deepEqual(jobs[2], ['/api/v1/label-printer/spool/7/print',true,'id7']);
+    assert.equal(jobs.length,3);
+    assert.deepEqual(errors, []);
+    console.log('Plugin frame passed');
+  } finally { await browser.close(); }
+})().catch(err => { console.error(err); process.exitCode = 1; });

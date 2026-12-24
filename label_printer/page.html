@@ -36,6 +36,8 @@ button:disabled { opacity:.5; cursor:default }
 .tabs [aria-pressed=true] { color:var(--accent); background:var(--panel) }
 .stage { display:grid; place-items:center; min-height:170px; padding:14px; border-radius:12px; text-align:center; font-size:14px; color:var(--muted); margin:18px 0; background-color:var(--field); background-image:radial-gradient(var(--line) .8px, transparent .9px); background-size:12px 12px }
 .stage img { width:100%; max-height:250px; object-fit:contain; border-radius:6px }
+#confirmation { padding:14px; background:var(--field); border:1px solid var(--accent); border-radius:12px; overflow-wrap:anywhere }
+#confirmation p { white-space:pre-line; margin:6px 0 12px }
 .hint { font-size:13px; margin:9px 0 20px }
 output { display:block; margin-top:14px; font-size:14px; color:var(--accent); overflow-wrap:anywhere }
 details {margin-top:14px; font-size:14px}
@@ -106,10 +108,20 @@ output:empty { margin:0 }
     <img id="image" alt="" hidden>
     <span id="placeholder" data-t="empty"></span>
   </div>
-  <div class="row">
-    <button id="preview" data-t="preview"></button>
-    <button id="print" class="primary" disabled data-t="print"></button>
+  <div id="actions">
+    <div class="row">
+      <button id="preview" data-t="preview"></button>
+      <button id="print" class="primary" disabled data-t="print"></button>
+    </div>
   </div>
+  <section id="confirmation" aria-labelledby="question" hidden>
+    <strong id="question"></strong>
+    <p id="destination"></p>
+    <div class="row">
+      <button id="cancelPrint" data-t="cancel"></button>
+      <button id="confirmPrint" class="primary" data-t="confirmPrint"></button>
+    </div>
+  </section>
   <output id="result" aria-live="polite"></output>
   <details id="resultTrace" hidden>
     <summary data-t="details"></summary>
@@ -219,7 +231,12 @@ const strings = {
     "state2": "Unknown",
     "state3": "Idle",
     "state4": "Printing",
-    "state5": "Warming up"
+    "state5": "Warming up",
+    "confirmPrint": "Confirm print",
+    "cancel": "Cancel",
+    "sending": "Processing one label. Check the result here before trying again.",
+    "sendingSnmp": "Checking the printer via SNMP before sending. The counter check can take up to 10 seconds.",
+    "invalidPreview": "Settings changed. Reload the preview before printing."
   },
   "de": {
     "plugins": "Plugins verwalten",
@@ -319,7 +336,12 @@ const strings = {
     "state2": "Unbekannt",
     "state3": "Im Leerlauf",
     "state4": "Druckt",
-    "state5": "Aufwärmen"
+    "state5": "Aufwärmen",
+    "confirmPrint": "Druck bestätigen",
+    "cancel": "Abbrechen",
+    "sending": "Ein Etikett wird verarbeitet. Bitte das Ergebnis abwarten.",
+    "sendingSnmp": "Vor dem Senden wird der Drucker per SNMP geprüft. Die Zählerprüfung kann bis zu 10 Sekunden dauern.",
+    "invalidPreview": "Einstellungen geändert. Bitte vor dem Druck die Vorschau neu laden."
   }
 };
 let lang = 'en';
@@ -405,7 +427,12 @@ function show(id, text, failed=false) {
 function freeze(value) {
   $('setup').disabled = $('labels').disabled = value;
 }
+function closeConfirmation() {
+  $('confirmation').hidden = true;
+  $('actions').hidden = false;
+}
 function clearPreview() {
+  closeConfirmation();
   if ($('image').src) URL.revokeObjectURL($('image').src);
   $('image').removeAttribute('src');
   $('image').hidden = $('print').disabled = true;
@@ -443,12 +470,16 @@ async function request(path, method='GET', png=false, verifiedId=null) {
 async function perform(id, work, sending=false) {
   freeze(true);
   diagnostics(id);
-  show(id, t('busy'));
+  if (sending) show(id, t(settings().snmp ? 'sendingSnmp' : 'sending'));
+  else show(id, t('busy'));
   try { await work(); }
   catch (error) {
     diagnostics(id, error.detail?.diagnostics);
     show(id, errorText(error, sending), true);
-  } finally { freeze(false); }
+  } finally {
+    freeze(false);
+    if (sending) $('result').scrollIntoView({block:'nearest'});
+  }
 }
 function spoolPath(action) {
   const query = new URLSearchParams();
@@ -473,6 +504,7 @@ function validPrinter() {
   return $('ip').reportValidity() && $('port').reportValidity();
 }
 $('setup').oninput = event => {
+  closeConfirmation();
   diagnostics('connection');
   diagnostics('result');
   show('result','');
@@ -496,20 +528,56 @@ $('sample').onclick = () => mode(false);
 $('spool').onclick = () => mode(true);
 $('preview').onclick = loadPreview;
 $('save').onclick = () => validPrinter() && perform('connection', async () => {
+  closeConfirmation();
   await request(base + '/config', 'PUT');
   show('connection', t('saved'));
 });
 $('status').onclick = () => validPrinter() && perform('connection', async () => {
+  closeConfirmation();
   const s = await request(base + '/test/status', 'POST');
   diagnostics('connection', s.diagnostics);
   if (s.tcp_only) return show('connection', t('tcpOnly'));
   show('connection', t(s.ready ? 'ready' : 'blocked')+' · '+statusText(s), !s.ready);
 });
+// FilaMan's iframe disallows native confirm dialogs. Keep approval in the page.
+function validPrint() {
+  if (!validPrinter()) {
+    closeConfirmation();
+    show('result', t('invalid'), true);
+    return false;
+  }
+  if (!previewKey || previewKey !== key()) {
+    clearPreview();
+    show('result', t('invalidPreview'), true);
+    return false;
+  }
+  return true;
+}
 $('print').onclick = () => {
-  if (!validPrinter() || !previewKey || previewKey !== key()) return;
+  if (!validPrint()) return;
   const cfg = settings();
   const title = spoolMode ? t('spool')+' #'+$('spoolId').value : t('sample');
-  if (!confirm([t(cfg.raw_only ? 'rawConfirm' : cfg.snmp ? 'snmpConfirm' : 'send'), title+' · '+cfg.roll, cfg.ip+':'+cfg.port].join('\n'))) return;
+  $('question').textContent = t(cfg.raw_only ? 'rawConfirm' : cfg.snmp ? 'snmpConfirm' : 'send');
+  $('destination').textContent = [
+    title+' · '+$('roll').selectedOptions[0].textContent,
+    $('model').selectedOptions[0].textContent+' · '+cfg.ip+':'+cfg.port,
+    cfg.model === 'ql720nw' ? $('method').selectedOptions[0].textContent : ''
+  ].filter(Boolean).join('\n');
+  $('actions').hidden = true;
+  $('confirmation').hidden = false;
+  $('cancelPrint').focus({preventScroll:true});
+  $('confirmation').scrollIntoView({block:'nearest'});
+};
+$('cancelPrint').onclick = () => {
+  closeConfirmation();
+  $('print').focus();
+};
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !$('confirmation').hidden) $('cancelPrint').click();
+});
+$('confirmPrint').onclick = () => {
+  if ($('confirmation').hidden || !validPrint()) return;
+  closeConfirmation();
   const path = spoolMode ? spoolPath('print') : base + '/test/print';
   previewKey = null;
   $('print').disabled = true;
