@@ -65,7 +65,7 @@ class TransportTests(unittest.TestCase):
         self.connect.assert_called_once_with((CONFIG.ip, CONFIG.port), timeout=4)
         self.conn.sendall.assert_called_once_with(STATUS)
         self.assertTrue(info["ready"])
-        self.assertEqual(info["media"], "wenig Vorrat")
+        self.assertEqual(info["media"], "low")
 
     def test_print_supplied_image_once(self):
         self.conn.recv.side_effect = [reply(), reply(state=1, job=12)]
@@ -96,7 +96,7 @@ class TransportTests(unittest.TestCase):
         for packet in [reply(bay=5), reply(head=1), reply(bay=9)]:
             self.conn.reset_mock()
             self.conn.recv.side_effect = [packet]
-            with self.assertRaisesRegex(dymo.PrinterError, "nicht bereit"):
+            with self.assertRaisesRegex(dymo.PrinterError, "not ready"):
                 dymo.run(CONFIG, True)
             self.assertEqual(self.conn.sendall.call_args_list, [call(LOCK), call(b"\x1bQ")])
 
@@ -104,7 +104,7 @@ class TransportTests(unittest.TestCase):
         for packet in [TimeoutError(), reply(state=2), reply(bay=9), b""]:
             self.connect.reset_mock()
             self.conn.recv.side_effect = [reply(), packet]
-            with self.assertRaisesRegex(dymo.PrinterError, "Druck ungewiss"):
+            with self.assertRaisesRegex(dymo.PrinterError, "Print outcome unknown"):
                 dymo.run(CONFIG, True)
             self.assertEqual(self.connect.call_count, 1)
             self.assertEqual(self.conn.sendall.call_count, 3)
@@ -112,7 +112,7 @@ class TransportTests(unittest.TestCase):
     def test_partial_send_never_retries(self):
         self.conn.recv.side_effect = [reply()]
         self.conn.sendall.side_effect = [None, BrokenPipeError()]
-        with self.assertRaisesRegex(dymo.PrinterError, "Druck ungewiss"):
+        with self.assertRaisesRegex(dymo.PrinterError, "Print outcome unknown"):
             dymo.run(CONFIG, True)
         self.assertEqual(self.connect.call_count, 1)
         self.assertEqual(self.conn.sendall.call_count, 2)

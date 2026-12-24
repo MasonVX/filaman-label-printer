@@ -1,37 +1,51 @@
 # FilaMan Label Printer
 
-Mit diesem FilaMan-Plugin druckst du ein Musteretikett oder das Etikett einer vorhandenen Spule auf einem **DYMO LabelWriter 550 Turbo** im LAN. Die Oberfläche unterstützt Deutsch und Englisch. Der Druck läuft auf dem FilaMan-Server über RAW TCP. Du brauchst weder eine Browser-Druckfreigabe noch einen zusätzlichen Druckdienst.
+Preview and print a single label from FilaMan on a **DYMO LabelWriter 550 Turbo**. You can print a sample or use an existing spool and one of your saved FilaMan presets. The FilaMan server sends the job directly to the printer over RAW TCP.
 
-**Hardwaretest ausstehend.** Version 0.1.0 sendet pro Bestätigung ein Etikett. Es gibt keinen automatischen Druck bei der Spulenanlage, keine Hintergrundwarteschlange und keine automatische Wiederholung. Eine Übertragungsbestätigung belegt keinen erfolgreichen Papierauswurf.
+**Hardware validation is still pending.** The driver has been tested with simulated printer responses. A successful transfer does not confirm that a label came out. Check the physical result before printing again.
 
-## Installation
+## Requirements
 
-1. Lade das Plugin-ZIP aus einem Release oder dem GitHub-Actions-Artefakt `label-printer-build`. Entpacke bei Actions nur das äußere Archiv. Das innere `label-printer-0.1.0.zip` bleibt geschlossen.
-2. Lade das Plugin-ZIP in der FilaMan-Pluginverwaltung hoch und aktiviere es. Öffne **Label Printer** im Menü oder unter `/plugin-page/label-printer`.
-3. Du benötigst `admin:plugins_manage` und für Spulenetiketten zusätzlich `spools:read`. Die Konfiguration wird für alle berechtigten Nutzer gemeinsam in `plugin_state/label_printer.json` im FilaMan-Datenverzeichnis gespeichert.
+- A POSIX host such as the FilaMan Linux container. Spool previews require the FilaMan SVG label renderer. Samples work without it.
+- A printer reachable from the FilaMan server at a private IPv4 address. The RAW port must support two-way communication. Use a trusted local network.
+- The `admin:plugins_manage` permission. Spool labels also require `spools:read`.
 
-Der lokale Integrationstest nutzt FilaMan 3.14.2 mit installiertem SVG-Renderer unter macOS. Für den Betrieb sind ein POSIX-System wie der Linux-Container von FilaMan und der FilaMan-Spulenrenderer erforderlich. Das Plugin nutzt dessen Python-Funktion direkt. Nach größeren FilaMan-Updates sollte die Vorschau erneut geprüft werden. Der Musterdruck benötigt keinen SVG-Renderer.
+The integration test uses FilaMan 3.14.2 on macOS. The plugin calls the FilaMan renderer directly, so check the spool preview after upgrading FilaMan.
 
-## Erster Druck
+## Install
 
-1. Wähle **DYMO LabelWriter 550 Turbo**, gib die private IPv4-Adresse des Druckers und seinen RAW-Port ein. Üblich ist 9100. Vergleiche den Port mit der vorhandenen Druckerwarteschlange. Der FilaMan-Server muss den Drucker direkt erreichen können. RAW TCP nur im vertrauenswürdigen LAN verwenden.
-2. Vergleiche die eingelegte Rolle mit der Tabelle. Wähle das passende Profil und speichere die Einstellungen. Die Rollengröße wird manuell gewählt. Der Status prüft den Medienzustand, die Artikelnummer wird nicht abgeglichen.
+1. Download the plugin ZIP from a release or the `label-printer-build` GitHub Actions artifact. For Actions, extract the outer archive once. Keep the inner `label-printer-<version>.zip` intact.
+2. Upload the plugin ZIP in FilaMan’s plugin manager and activate **Label Printer**.
+3. Open **Label Printer** in the navigation menu or visit `/plugin-page/label-printer`.
 
-| Rolle | Breite × Länge |
+## Print your first label
+
+1. Select the DYMO LabelWriter 550 Turbo. Enter the printer’s IP address and RAW port. The default is `9100`. Check the port against your existing printer queue.
+2. Select the roll that matches the package number and save the settings. The plugin checks the media status. You need to verify the roll number yourself.
+
+| DYMO roll | Width × length |
 | --- | --- |
 | 99010 | 28 × 89 mm |
 | 99012 | 36 × 89 mm |
 | 99014 | 54 × 101 mm |
 
-3. Rufe den Status ab. Dabei wird kein Etikett vorgeschoben. Bei Zeitüberschreitung IP, Port, Netzfreigabe und bidirektionale Kommunikation prüfen. Ein offener Port allein reicht für diesen Treiber nicht aus.
-4. Prüfe die Mustervorschau und bestätige den Druck einmal. Prüfe Rahmen, Ausrichtung, Vorschub und den QR-Inhalt `FilaMan TEST`. Falls der Status nach dem Senden unklar ist, prüfe zuerst das Gerät auf einen bereits erfolgten Druck.
-5. Wechsle zur Spule, gib eine vorhandene Spulen-ID ein und wähle eine FilaMan-Vorlage. Prüfe die Vorschau. Die Vorlage wird proportional in den Druckbereich eingepasst. Für große, gut lesbare QR-Codes eignet sich eine Vorlage im Seitenverhältnis der Rolle. Scanne den Ausdruck und vergleiche die Spulen-ID.
+3. Select **Check status**. This does not feed a label. If the check times out, verify the IP address, port, firewall rules and support for two-way communication.
+4. Review the **Sample** preview and confirm **Print 1 label** once. Check alignment, margins and paper feed. The QR code should read `FilaMan TEST`.
+5. Select **Spool**, enter an existing spool ID, choose a preset and select **Load preview**. The design scales proportionally to fit the printable area. For a larger QR code, use a preset that matches the roll’s aspect ratio. After printing, scan the label and verify the spool ID.
 
-Bei veränderter Vorschau lehnt der Server den Spulendruck ab. Lade die Vorschau neu. Beim Drucken gelten die gerade im Formular angezeigten Einstellungen. Bei Problemen helfen Rollenkennung, Firmwareversion, Statuscode, Druckkopfstatus und ein Foto des Ausdrucks ohne private QR-Daten.
+Printing uses the values currently shown in the form. Saved settings are shared by authorized users in `plugin_state/label_printer.json` under FilaMan’s data directory. If the label changes after previewing, reload the preview before printing.
 
-## Entwicklung
+Each confirmation sends one job. There is no automatic printing on spool creation, background queue or automatic retry. If the connection drops during printing, check the printer before trying again. When reporting an issue, include the roll number, firmware version, status and print head codes. Remove private QR data from any photos.
 
-Mit Python 3.11 in einer virtuellen Umgebung ausführen.
+## Languages
+
+The interface follows your FilaMan language and falls back to English. Use **DE** or **EN** to override it for this plugin in your browser. This leaves your global FilaMan preference unchanged.
+
+The English and German dictionaries live in `label_printer/page.html`. Use the English keys as the reference when adding translations. The API returns stable error codes and English messages. The interface translates the codes, including media states and printer errors. FilaMan supplies preset names and label content.
+
+## Development
+
+Use Python 3.11 in a virtual environment.
 
 ```sh
 python -m pip install '.[test]'
@@ -39,18 +53,18 @@ python -m unittest discover -s tests -v
 python scripts/build_release.py
 ```
 
-Der optionale Integrationstest benötigt ein benachbartes FilaMan-Checkout mit Backend-Abhängigkeiten, Node und gebautem Label-Renderer. Er nutzt eine SQLite-Datenbank im Arbeitsspeicher und sendet keine Druckaufträge.
+The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.1.0.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.1.1.zip
 ```
 
-GitHub Actions testet Pull Requests und Änderungen auf main, baut zweimal und vergleicht ZIP und SHA-256. Für ein Release müssen Versionen in plugin.json und pyproject.toml übereinstimmen. Ein neuer Tag wie `label-printer-v0.1.0` veröffentlicht das geprüfte ZIP und die Prüfsumme im Repository.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.1.1`. The release job publishes the tested ZIP and checksum.
 
-## Schnittstellen
+## References
 
-- [FilaMan Label API](https://github.com/Fire-Devils/filaman-system/blob/main/docs/label-api.md)
+- [FilaMan label API](https://github.com/Fire-Devils/filaman-system/blob/main/docs/label-api.md)
 - [DYMO LabelWriter 550 Series Technical Reference](https://download.dymo.com/dymo/user-guides/LabelWriter/LW550Series/LW%20550%20Technical%20Reference.pdf)
-- [DYMO Linux-Treiber als Protokollreferenz](https://github.com/dymosoftware/Drivers/tree/main/LW5xx_Linux/src/lw)
+- [DYMO Linux driver](https://github.com/dymosoftware/Drivers/tree/main/LW5xx_Linux/src/lw)
 
-MIT-Lizenz. Unabhängiges Projekt.
+Independent project licensed under the [MIT License](LICENSE).

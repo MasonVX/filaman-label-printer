@@ -35,7 +35,7 @@ class Settings(BaseModel):
         if isinstance(value, str) and any(IPv4Address(value) in IPv4Network(net)
                 for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
             return value
-        raise ValueError("Private IPv4-Adresse erforderlich")
+        raise ValueError("Enter a private IPv4 address.")
 
 
 @router.get("/config")
@@ -77,11 +77,14 @@ def dispatch(settings, printing, image=None):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise HTTPException(409, "Ein Druckertest läuft bereits.")
+            raise HTTPException(409, {"code": "locked", "message": "Another printer operation is in progress."})
         try:
             return dymo.run(settings, printing, image=image)
         except dymo.PrinterError as exc:
-            raise HTTPException(502, str(exc)) from exc
+            raise HTTPException(502, {
+                "code": exc.code, "message": str(exc),
+                "status": exc.status, "uncertain": exc.uncertain,
+            }) from exc
 
 
 def fit(source, roll):
@@ -125,5 +128,5 @@ async def spool_print(spool_id: int, settings: Settings, request: Request, db: D
                       principal=RequirePermission("spools:read")):
     image, current_id = await render(request, db, principal, spool_id, settings.roll, preset_id)
     if current_id != preview_id:
-        raise HTTPException(409, "Etikett geändert. Vorschau erneut laden.")
+        raise HTTPException(409, {"code": "stale", "message": "The label changed. Reload the preview."})
     return await run_in_threadpool(dispatch, settings, True, image)

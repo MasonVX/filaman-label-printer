@@ -1,1 +1,1 @@
-"""Manueller LAN-Drucktest für FilaMan."""
+"""Network label printing for FilaMan."""

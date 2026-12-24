@@ -99,7 +99,11 @@ class Routes(unittest.TestCase):
         self.assertEqual(data.tobytes(), Image.open(io.BytesIO(result.content)).tobytes())
 
     def test_driver_error(self):
-        self.run_driver.side_effect = self.api.dymo.PrinterError("Offline")
+        self.run_driver.side_effect = self.api.dymo.PrinterError("timeout", uncertain=True)
         result = self.client.post("test/print", json=self.cfg)
         self.assertEqual(result.status_code, 502)
+        detail = result.json()["detail"]
+        self.assertEqual(detail["code"], "timeout")
+        self.assertTrue(detail["uncertain"])
+        self.assertIn("Check the printer", detail["message"])
         self.run_driver.assert_called_once()
