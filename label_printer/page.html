@@ -68,6 +68,7 @@ output:empty { margin:0 }
     <select id="roll"></select>
   </label>
   <p class="hint" data-t="rollHint"></p>
+  <p class="hint" data-t="dymoHint" hidden></p>
   <div id="brotherOptions" hidden>
     <label><span data-t="protocol"></span>
       <select id="method">
@@ -236,7 +237,13 @@ const strings = {
     "cancel": "Cancel",
     "sending": "Processing one label. Check the result here before trying again.",
     "sendingSnmp": "Checking the printer via SNMP before sending. The counter check can take up to 10 seconds.",
-    "invalidPreview": "Settings changed. Reload the preview before printing."
+    "invalidPreview": "Settings changed. Reload the preview before printing.",
+    "wake_wait": "Wait for printer to wake up",
+    "remainingLabels": "Labels remaining",
+    "deviceError": "Device error",
+    "lowVoltage": "Print head voltage too low",
+    "manualStock": "Verify roll manually",
+    "dymoHint": "Check the loaded roll. Printing requires a 32-byte DYMO status reply and an available printer."
   },
   "de": {
     "plugins": "Plugins verwalten",
@@ -341,7 +348,13 @@ const strings = {
     "cancel": "Abbrechen",
     "sending": "Ein Etikett wird verarbeitet. Bitte das Ergebnis abwarten.",
     "sendingSnmp": "Vor dem Senden wird der Drucker per SNMP geprüft. Die Zählerprüfung kann bis zu 10 Sekunden dauern.",
-    "invalidPreview": "Einstellungen geändert. Bitte vor dem Druck die Vorschau neu laden."
+    "invalidPreview": "Einstellungen geändert. Bitte vor dem Druck die Vorschau neu laden.",
+    "wake_wait": "Auf Aufwachen des Druckers warten",
+    "remainingLabels": "Restetiketten",
+    "deviceError": "Gerätefehler",
+    "lowVoltage": "Druckkopfspannung zu niedrig",
+    "manualStock": "Rolle manuell prüfen",
+    "dymoHint": "Eingelegte Rolle prüfen. Zum Drucken muss der DYMO mit 32 Bytes antworten und frei sein."
   }
 };
 let lang = 'en';
@@ -367,7 +380,12 @@ function statusText(s) {
             s.errors.some(Boolean) && t('errors')+' '+s.errors.join('/')].filter(Boolean).join(' · ');
   }
   return [t('media')+' '+t('media_'+s.media), t('statusCode')+' '+s.state,
-          t('head')+' '+s.head].join(' · ');
+          t('head')+' '+s.head, s.sku && 'SKU '+s.sku,
+          s.mismatch && t('media_mismatch'),
+          !Object.hasOwn(profiles['550t'], s.sku) && t('manualStock'),
+          s.remaining != null && t('remainingLabels')+' '+s.remaining,
+          s.error_id && t('deviceError')+' '+s.error_id,
+          s.voltage === 4 && t('lowVoltage')].filter(Boolean).join(' · ');
 }
 function diagnostics(id, data) {
   const box = $(id+'Trace');
@@ -406,6 +424,7 @@ const base = '/api/v1/label-printer';
 function updateMode() {
   const brother = $('model').value === 'ql720nw';
   $('brotherOptions').hidden = !brother;
+  document.querySelector('[data-t="dymoHint"]').hidden = brother;
   const method = $('method').value;
   document.querySelector('[data-t="snmpHint"]').hidden = method !== 'snmp';
   document.querySelector('[data-t="rawWarning"]').hidden = method !== 'raw';

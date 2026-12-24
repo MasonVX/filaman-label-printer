@@ -21,8 +21,11 @@ const assert = require('node:assert/strict');
       if (path.includes('/preview') || path.endsWith('.png')) return route.fulfill({
         contentType:'image/svg+xml', headers:{'X-Preview-Id':'id7'},
         body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="62"/>'});
+      if (path.endsWith('/status')) return route.fulfill({json:{
+        state:0, head:0, media:'ready', ready:true, sku:'99010', remaining:137}});
       if (path.endsWith('/print')) {
         jobs.push([path, req.postDataJSON().snmp, req.headers()['x-preview-id']]);
+        if (req.postDataJSON().model === '550t') return route.fulfill({json:{job:112}});
         if (blocked) return route.fulfill({status:502,json:{detail:{code:'roll_mismatch',diagnostics:{
           stage:'snmp_status',target:'192.168.10.8:161 UDP',steps:[],received:100,stage_ms:8,elapsed_ms:8,print_started:false}}}});
         return route.fulfill({json:{counter_before:398,counter_after:399,confirmed:false}});
@@ -60,6 +63,22 @@ const assert = require('node:assert/strict');
     await f.getByText(/398 → 399/).waitFor();
     assert.deepEqual(jobs[2], ['/api/v1/label-printer/spool/7/print',true,'id7']);
     assert.equal(jobs.length,3);
+    await el('model').selectOption('550t');
+    await el('status').click();
+    await f.getByText(/SKU 99010.*Restetiketten 137/).waitFor();
+    await el('sample').click();
+    await el('print').click();
+    assert.match(await el('destination').textContent(), /DYMO LabelWriter 550 Turbo/);
+    await el('confirmPrint').click();
+    await f.getByText(/#112/).waitFor();
+    assert.deepEqual(jobs[3], ['/api/v1/label-printer/test/print',false,undefined]);
+    await el('spool').click();
+    await el('preview').click();
+    await el('print').click();
+    await el('confirmPrint').click();
+    await f.getByText(/#112/).waitFor();
+    assert.deepEqual(jobs[4], ['/api/v1/label-printer/spool/7/print',false,'id7']);
+    assert.equal(jobs.length,5);
     assert.deepEqual(errors, []);
     console.log('Plugin frame passed');
   } finally { await browser.close(); }

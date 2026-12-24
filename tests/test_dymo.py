@@ -117,3 +117,63 @@ class TransportTests(unittest.TestCase):
             dymo.run(CONFIG, True)
         self.assertEqual(self.connect.call_count, 1)
         self.assertEqual(self.conn.sendall.call_count, 2)
+
+    def test_wakeup_repeats_only_the_lock_request(self):
+        self.conn.recv.side_effect = [reply(state=4), reply(), reply()]
+        with patch.object(dymo.time, "sleep") as pause:
+            result = dymo.run(CONFIG, True)
+        pause.assert_called_once_with(3)
+        commands = [c.args[0] for c in self.conn.sendall.call_args_list]
+        self.assertEqual(commands[:2], [LOCK, LOCK])
+        self.assertEqual(len(commands), 4)
+        self.assertTrue(commands[2].startswith(b"\x1bs"))
+        self.assertEqual(commands[3], STATUS)
+        self.assertEqual(result["diagnostics"]["received"], 96)
+
+    def test_wakeup_never_ends_another_job(self):
+        for packets in [[reply(state=4), reply(state=4)], [reply(state=4, job=88)]]:
+            self.conn.reset_mock()
+            self.conn.recv.side_effect = packets
+            with patch.object(dymo.time, "sleep"), self.assertRaises(dymo.PrinterError):
+                dymo.run(CONFIG, True)
+            self.assertEqual(self.conn.sendall.call_args_list, [call(LOCK)] * len(packets))
+
+    def test_status_reports_sku_count_and_fault(self):
+        data = bytearray(reply())
+        data[11:16] = b"99010"
+        struct.pack_into("<IH", data, 23, 42, 137)
+        self.conn.recv.return_value = data
+        result = dymo.run(CONFIG)
+        self.assertEqual((result["sku"], result["error_id"], result["remaining"]), ("99010", 42, 137))
+        self.assertFalse(result["ready"])
+        self.conn.sendall.assert_called_once_with(STATUS)
+
+    def test_mismatch_voltage_or_device_fault_stops_before_print(self):
+        for offset, value, code in [(11, b"99012", "roll_mismatch"), (30, b"\x04", "not_ready"),
+                                    (23, b"\x01", "not_ready")]:
+            self.conn.reset_mock()
+            data = bytearray(reply())
+            data[offset:offset+len(value)] = value
+            self.conn.recv.return_value = data
+            with self.assertRaises(dymo.PrinterError) as caught:
+                dymo.run(CONFIG, True)
+            self.assertEqual(caught.exception.code, code)
+            self.assertFalse(caught.exception.uncertain)
+            self.assertEqual(self.conn.sendall.call_args_list, [call(LOCK), call(b"\x1bQ")])
+
+    def test_unknown_sku_is_not_a_known_mismatch(self):
+        data = bytearray(reply())
+        data[11:18] = b"S072240"
+        self.conn.recv.return_value = data
+        info = dymo.run(CONFIG)
+        self.assertTrue(info["ready"])
+        self.assertFalse(info["mismatch"])
+
+    def test_no_second_attempt_after_timeout_or_partial_status(self):
+        for packets in [[TimeoutError()], [reply()[:10], TimeoutError()]]:
+            self.conn.reset_mock()
+            self.conn.recv.side_effect = packets
+            with self.assertRaises(dymo.PrinterError) as caught:
+                dymo.run(CONFIG, True)
+            self.assertFalse(caught.exception.uncertain)
+            self.conn.sendall.assert_called_once_with(LOCK)

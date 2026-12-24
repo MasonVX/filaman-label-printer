@@ -41,6 +41,12 @@ Printing uses the values currently shown in the form. Saved settings are shared 
 
 Each confirmation sends one job. There is no automatic printing on spool creation, background queue or automatic retry. If the connection drops during printing, check the printer before trying again. When reporting an issue, include the roll number, firmware version, status and print head codes. Remove private QR data from any photos.
 
+## DYMO LabelWriter 550 Turbo
+
+Use the built-in Ethernet interface and a bidirectional RAW port. **Check status** sends ESC A with no lock. Printing requests a lock and requires a complete 32-byte status reply. If the printer reports wake-up state 4 without a job or error ID, the plugin waits three seconds and repeats the request once. It never resends label data or forces another job to end.
+
+Check the physical roll. Only exact matches to the three supported SKU numbers are used for mismatch detection. Other SKU formats require manual verification. The status panel shows the remaining label count when available. The final status is a snapshot, not proof of paper output. Check the printer before retrying an uncertain job.
+
 ## Brother QL-720NW status methods
 
 **Upgrading from 0.2.x** keeps your previous status method. For Brother printers that accept TCP connections but return zero bytes, select **SNMP status (UDP 161)**, save and select **Check status**. New Brother selections default to SNMP.
@@ -91,10 +97,10 @@ Run `node tests/plugin-frame.cjs` with Chrome and `playwright-core` installed to
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.3.1.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.3.2.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.3.1`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.3.2`. The release job publishes the tested ZIP and checksum.
 
 ## References
 

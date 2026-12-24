@@ -37,7 +37,7 @@ def encode(image, job_id):
             + data + b"\x1bG\x1bE\x1bQ")
 
 
-def status(conn, lock, trace):
+def status(conn, lock, trace, roll):
     conn.sendall(bytes([27, 65, lock]))
     trace.step("wait_completion" if trace.print_started else "wait_status")
     result = read_packet(conn, time.monotonic() + 5, trace)
@@ -45,8 +45,31 @@ def status(conn, lock, trace):
     state, job, _, _, head, _, bay = struct.unpack_from("<BIHBBBB", result)
     if state > 5 or head > 2 or bay >= len(MEDIA):
         raise PrinterError("invalid_status")
-    return dict(state=state, job=job, head=head, media=MEDIA[bay],
-                ready=state == head == job == 0 and bay in (6, 7, 8))
+    # LW550 Technical Reference pp. 14–15. Unknown regional SKU formats
+    # are not sufficient evidence to reject a compatible roll.
+    raw_sku = bytes(result[11:23]).strip(b" \x00")
+    sku = raw_sku.decode("ascii") if raw_sku.isalnum() else None
+    mismatch = sku in ROLLS and sku != roll
+    error_id, remaining = struct.unpack_from("<IH", result, 23)
+    voltage = result[30] & 0x0f
+    return dict(state=state, job=job, head=head, media=MEDIA[bay], sku=sku,
+                mismatch=mismatch, error_id=error_id, voltage=voltage,
+                remaining=remaining if remaining or bay == 5 else None,
+                ready=state == head == job == error_id == 0 and bay in (6, 7, 8)
+                and voltage != 4 and not mismatch)
+
+
+def initial_status(conn, lock, trace, roll):
+    trace.step("send_query")
+    info = status(conn, lock, trace, roll)
+    # Status 4 is documented during wake-up. Retry only after an explicit
+    # busy reply without an active job, never on a lost response or after send.
+    if info["state"] == 4 and not info["job"] and not info["error_id"]:
+        trace.step("wake_wait")
+        time.sleep(3)
+        trace.step("send_query")
+        info = status(conn, lock, trace, roll)
+    return info
 
 
 def run(config, printing=False, image=None):
@@ -61,23 +84,25 @@ def run(config, printing=False, image=None):
 
 
 def communicate(conn, config, payload, trace):
-    trace.step("send_query")
+    info = initial_status(conn, int(payload is not None), trace, config.roll)
     if payload is None:
-        return status(conn, 0, trace)
-    info = status(conn, 1, trace)
-    if info["state"] or info["job"]:
-        raise PrinterError("printer_busy")
+        return info
+    if info["job"] or info["state"] in (1, 4, 5):
+        raise PrinterError("printer_busy", info)
+    if info["state"]:
+        raise PrinterError("not_ready", info)
     if not info["ready"]:
         # Release only our own idle lock. Never end another host's job.
         conn.sendall(b"\x1bQ")
-        raise PrinterError("not_ready", info)
+        raise PrinterError("roll_mismatch" if info["mismatch"] else "not_ready", info)
     # One label only. Inter-label ESC A 2 is for multi-page jobs.
     trace.step("send_label")
     job, data = payload
     conn.sendall(data)
     trace.step("send_query")
-    reply = status(conn, 0, trace)
+    reply = status(conn, 0, trace, config.roll)
     if (reply["state"] not in (0, 1) or reply["job"] not in (0, job)
+            or reply["error_id"] or reply["voltage"] == 4
             or reply["head"] != 0 or reply["media"] not in MEDIA[5:9]):
         raise PrinterError("unexpected_status", reply)
     return dict(job=job, message="Job sent. Check the label and QR code at the printer.")
