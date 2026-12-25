@@ -178,3 +178,141 @@ class Routes(unittest.TestCase):
             driver = self.api.brother
             conn.sendall.assert_called_once_with(driver.encode(driver.sample(cfg["roll"]), cfg["roll"]))
             conn.recv.assert_not_called()
+
+    def setup_client(self, configured=True):
+        from uuid import uuid4
+        self.client.headers["scopes"] = "spools:read"
+        self.job = dict(spool_id=4, template_id="default", request_id=str(uuid4()))
+        self.key = "device:1"
+        grant = dict(owner=8, default="default", allowed={"default": "default"})
+        self.api.store.update(self.api.STATE, self.key, grant)
+        for name, result in [("authorize", (self.key, grant)),
+                             ("allowed", {"default": ("Default", "default")})]:
+            mock = patch.object(self.api.access, name, return_value=result)
+            mock.start()
+            self.addCleanup(mock.stop)
+        buf = io.BytesIO()
+        Image.new("RGB", (100, 100), "black").save(buf, "PNG")
+        self.renderer.return_value = Response(buf.getvalue())
+        if configured:
+            self.api.save(self.api.Settings(**self.cfg))
+
+    def submit(self, **changes):
+        return self.client.post("print-spool", json=dict(self.job, **changes))
+
+    def test_client_discovery_and_status(self):
+        self.setup_client(False)
+        self.assertEqual(self.client.get("capabilities").json(), dict(api_version=1,
+            configured=False, printer_name=None, default_template_id="default",
+            templates=[dict(id="default", name="Default")]))
+        self.assertEqual(self.client.get("status").json()["status"], "unconfigured")
+        self.assertEqual(self.submit().json()["reason_code"], "printer_unconfigured")
+        self.api.save(self.api.Settings(**self.cfg))
+        self.assertEqual(self.client.get("capabilities").json()["printer_name"], "DYMO LabelWriter 550 Turbo")
+        self.run_driver.assert_not_called()
+        for data, status, reason in [
+                ({"ready": True}, "ready", None),
+                ({"ready": False, "mismatch": True}, "unknown", "roll_mismatch"),
+                ({"ready": False, "head": 0, "job": 5}, "busy", "printer_busy"),
+                ({"tcp_only": True}, "unknown", None)]:
+            self.run_driver.return_value = data
+            self.assertEqual(self.client.get("status").json(),
+                             dict(api_version=1, status=status, reason_code=reason))
+        self.run_driver.side_effect = self.api.PrinterError("disconnected", diagnostics={"stage":"connect"})
+        self.assertEqual(self.client.get("status").json()["status"], "offline")
+
+    def test_client_validation_and_unauthorized_template(self):
+        self.setup_client()
+        for change in (dict(spool_id=0), dict(spool_id=True), dict(request_id="bad"),
+                       dict(template_id=""), dict(ip="192.168.10.8"), dict(copies=2)):
+            self.assertEqual(self.submit(**change).status_code, 422)
+        self.assertEqual(self.client.get("access").status_code, 403)
+        self.assertEqual(self.client.delete("access/device:1").status_code, 403)
+        self.assertEqual(self.client.put("access", json={}).status_code, 403)
+        self.assertEqual(self.submit(template_id="preset:4").json()["reason_code"], "template_unavailable")
+        self.run_driver.assert_not_called()
+
+    def test_client_confirmed_and_conflict(self):
+        self.setup_client()
+        self.api.save(self.api.Settings(**dict(self.cfg, model="ql720nw", roll="DK-11208")))
+        with patch.object(self.api.brother, "run", return_value={"confirmed": True}) as driver:
+            for _ in range(2):
+                self.assertEqual(self.submit().json(), dict(self.job, api_version=1, outcome="confirmed", reason_code=None))
+            driver.assert_called_once()
+            self.renderer.assert_called_once()
+            self.assertEqual(self.renderer.call_args.kwargs["preset_id"], 0)
+            for change in (dict(spool_id=8), dict(template_id="other")):
+                self.assertEqual(self.submit(**change).status_code, 409)
+
+    def test_client_failure_replay(self):
+        from uuid import uuid4
+        self.setup_client()
+        for code, uncertain, reason in [("timeout", True, "timeout"), ("roll_mismatch", False, "roll_mismatch"),
+                                       ("printer_busy", False, "printer_busy"), ("disconnected", True, "transport_error")]:
+            self.run_driver.reset_mock()
+            self.run_driver.side_effect = self.api.PrinterError(code, uncertain=uncertain)
+            self.job["request_id"] = str(uuid4())
+            for _ in range(2):
+                result = self.submit().json()
+                self.assertEqual(result["outcome"], "outcome_unknown" if uncertain else "not_sent")
+                self.assertEqual(result["reason_code"], reason)
+            self.run_driver.assert_called_once()
+
+    def test_receipt_atomicity_and_expiration(self):
+        from concurrent.futures import ThreadPoolExecutor
+        self.setup_client()
+        reserve = self.api.store.reserve
+        job = self.api.PrintRequest(**self.job)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda _: reserve(self.api.STATE, self.key, job), range(12)))
+        self.assertEqual(results.count(None), 1)
+        self.assertEqual(results.count(("outcome_unknown", "request_in_progress")), 11)
+        with patch.object(self.api.store.time, "time", return_value=self.api.time.time()+100):
+            self.assertEqual(reserve(self.api.STATE, self.key, job), ("outcome_unknown", "timeout"))
+        with patch.object(self.api.store.time, "time", return_value=self.api.time.time()+86401):
+            self.assertIsNone(reserve(self.api.STATE, self.key, job))
+        self.run_driver.assert_not_called()
+
+    def test_revoke_during_render(self):
+        self.setup_client()
+        def revoke(**kwargs):
+            self.api.store.update(self.api.STATE, self.key, None)
+            return self.renderer.return_value
+        self.renderer.side_effect = revoke
+        self.assertEqual(self.submit().status_code, 403)
+        self.run_driver.assert_not_called()
+
+    def test_missing_spool(self):
+        self.setup_client()
+        self.renderer.side_effect = HTTPException(404, "Spool not found")
+        for _ in range(2):
+            self.assertEqual(self.submit().status_code, 404)
+        self.run_driver.assert_not_called()
+
+    def test_concurrent_requests_never_queue(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from uuid import uuid4
+        self.setup_client()
+        started, release = Event(), Event()
+
+        def printing(*args, **kwargs):
+            started.set()
+            self.assertTrue(release.wait(5))
+            return {"confirmed": False}
+
+        self.run_driver.side_effect = printing
+        other = str(uuid4())
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            first = pool.submit(self.submit)
+            try:
+                self.assertTrue(started.wait(3))
+                self.assertEqual(self.submit().json()["reason_code"], "request_in_progress")
+                self.assertEqual(self.client.get("status").json()["status"], "busy")
+                blocked = self.submit(request_id=other).json()
+                self.assertEqual((blocked["outcome"], blocked["reason_code"]), ("not_sent", "printer_busy"))
+            finally:
+                release.set()
+            self.assertEqual(first.result().json()["outcome"], "sent_unconfirmed")
+        self.assertEqual(self.submit(request_id=other).json(), blocked)
+        self.run_driver.assert_called_once()

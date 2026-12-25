@@ -1,22 +1,27 @@
-from pathlib import Path
+import asyncio
 import fcntl
 import hashlib
 import io
+import time
+from contextlib import contextmanager
 from ipaddress import IPv4Address, IPv4Network
+from pathlib import Path
 from tempfile import NamedTemporaryFile
+from types import SimpleNamespace
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Response, Header, Request, Query
 from starlette.concurrency import run_in_threadpool
 from PIL import Image, ImageOps
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import UUID4, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.api.deps import RequirePermission, DBSession
 from app.core.config import DATA_DIR
-from . import brother, dymo
+from . import access, brother, common, dymo, store
 from .common import PrinterError, dots
 
-router = APIRouter(prefix="/label-printer", dependencies=[RequirePermission("admin:plugins_manage")])
+router = APIRouter(prefix="/label-printer")
+admin = APIRouter(dependencies=[RequirePermission("admin:plugins_manage")])
 STATE = DATA_DIR / "plugin_state" / "label_printer.json"
 
 
@@ -53,7 +58,7 @@ class Settings(BaseModel):
         raise ValueError("Enter a private IPv4 address.")
 
 
-@router.get("/config")
+@admin.get("/config")
 def config():
     try:
         return Settings.model_validate_json(STATE.read_bytes())
@@ -61,7 +66,7 @@ def config():
         return None
 
 
-@router.put("/config")
+@admin.put("/config")
 def save(settings: Settings):
     STATE.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
     with NamedTemporaryFile(dir=STATE.parent, delete=False) as tmp:
@@ -70,7 +75,7 @@ def save(settings: Settings):
     return settings
 
 
-@router.get("/preview/{roll}")
+@admin.get("/preview/{roll}")
 def preview(roll: Roll):
     return png(BY_ROLL[roll].sample(roll))
 
@@ -81,18 +86,24 @@ def png(image):
     return Response(out.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
-@router.post("/test/{action}")
+@admin.post("/test/{action}")
 def test(action: Literal["status", "print"], settings: Settings):
     return dispatch(settings, action == "print")
 
 
-def dispatch(settings, printing, image=None):
+@contextmanager
+def printer_lock():
     STATE.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
     with STATE.with_suffix(".lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise HTTPException(409, {"code": "locked", "message": "Another printer operation is in progress."})
+        yield
+
+
+def dispatch(settings, printing, image=None):
+    with printer_lock():
         try:
             return DRIVERS[settings.model].run(settings, printing, image=image)
         except PrinterError as exc:
@@ -127,7 +138,7 @@ async def render(request, db, principal, spool_id, roll, preset_id):
     return image, hashlib.sha256(identity).hexdigest()
 
 
-@router.get("/spool/{spool_id}/preview")
+@admin.get("/spool/{spool_id}/preview")
 async def spool_preview(spool_id: int, roll: Roll, request: Request, db: DBSession,
                         preset_id: int | None = Query(None, ge=0),
                         principal=RequirePermission("spools:read")):
@@ -137,7 +148,7 @@ async def spool_preview(spool_id: int, roll: Roll, request: Request, db: DBSessi
     return response
 
 
-@router.post("/spool/{spool_id}/print")
+@admin.post("/spool/{spool_id}/print")
 async def spool_print(spool_id: int, settings: Settings, request: Request, db: DBSession,
                       preview_id: str = Header(alias="X-Preview-Id"),
                       preset_id: int | None = Query(None, ge=0),
@@ -146,3 +157,183 @@ async def spool_print(spool_id: int, settings: Settings, request: Request, db: D
     if current_id != preview_id:
         raise HTTPException(409, {"code": "stale", "message": "The label changed. Reload the preview."})
     return await run_in_threadpool(dispatch, settings, True, image)
+
+
+@admin.get("/access")
+async def access_list(db: DBSession, response: Response, principal=RequirePermission("spools:read")):
+    response.headers["Cache-Control"] = "no-store"
+    return await access.overview(STATE, db, principal)
+
+
+@admin.put("/access")
+async def allow(grant: access.Grant, db: DBSession, principal=RequirePermission("spools:read")):
+    await access.save(STATE, db, principal, grant)
+    return {"ok": True}
+
+
+@admin.delete("/access/{identity}")
+def revoke(identity: str, principal=RequirePermission("admin:plugins_manage")):
+    access.admin_id(principal)
+    store.update(STATE, identity, None)
+    return {"ok": True}
+
+
+router.include_router(admin)
+
+
+class PrintRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    spool_id: int = Field(strict=True, gt=0, le=2**63-1)
+    template_id: str = Field(min_length=1, max_length=128)
+    request_id: UUID4
+
+
+@router.get("/capabilities")
+async def capabilities(db: DBSession, response: Response, principal=RequirePermission("spools:read")):
+    response.headers["Cache-Control"] = "no-store"
+    _, grant = await access.authorize(STATE, db, principal)
+    available = await access.allowed(db, grant)
+    settings = config()
+    names = {"550t": "DYMO LabelWriter 550 Turbo", "ql720nw": "Brother QL-720NW"}
+    return dict(api_version=1, configured=settings is not None,
+                printer_name=names[settings.model] if settings else None,
+                templates=access.options(available),
+                default_template_id=grant["default"] if grant["default"] in available else None)
+
+
+def problem(info):
+    if info.get("mismatch") or info.get("media") == "mismatch":
+        return "roll_mismatch"
+    if (info.get("job") or ("head" in info and info.get("state") in (1, 4, 5))
+            or ("flags" in info and info.get("state") in (4, 5)) or info.get("phase")):
+        return "printer_busy"
+    return "printer_error"
+
+
+def failure(detail):
+    code = detail["code"]
+    if code in ("timeout", "disconnected") and (detail.get("diagnostics") or {}).get("stage") == "connect":
+        return "printer_offline"
+    if code in ("printer_busy", "roll_mismatch", "timeout"):
+        return code
+    if code == "locked":
+        return "printer_busy"
+    if code == "not_ready":
+        return problem(detail.get("status") or {})
+    if code in ("disconnected", "snmp_unavailable", "incomplete"):
+        return "transport_error"
+    return "printer_error"
+
+
+def bounded_dispatch(deadline, settings, image=None):
+    with common.deadline_at(deadline):
+        common.remaining_timeout(35)
+        return dispatch(settings, image is not None, image)
+
+
+@router.get("/status")
+async def live_status(db: DBSession, response: Response, principal=RequirePermission("spools:read")):
+    response.headers["Cache-Control"] = "no-store"
+
+    def result(status, reason=None):
+        return dict(api_version=1, status=status, reason_code=reason)
+
+    deadline = time.monotonic() + 10
+    try:
+        async with asyncio.timeout(10):
+            await access.authorize(STATE, db, principal)
+            settings = config()
+            if not settings:
+                return result("unconfigured", "printer_unconfigured")
+            info = await run_in_threadpool(bounded_dispatch, deadline, settings)
+            if info.get("ready"):
+                return result("ready")
+            if info.get("tcp_only"):
+                return result("unknown")
+            reason = problem(info)
+    except HTTPException as exc:
+        if exc.status_code not in (409, 502):
+            raise
+        reason = failure(exc.detail)
+    except TimeoutError:
+        reason = "timeout"
+    return result({"printer_busy": "busy", "printer_offline": "offline"}.get(reason, "unknown"), reason)
+
+
+async def prepare(job, request, db, principal, grant, settings):
+    available = await access.allowed(db, grant)
+    if job.template_id not in available:
+        return None, "template_unavailable"
+    if not settings:
+        return None, "printer_unconfigured"
+    # Reject an occupied printer before rendering. Dispatch takes the same
+    # nonblocking lock again to handle races while the image is being built.
+    try:
+        with printer_lock():
+            pass
+    except HTTPException as exc:
+        if exc.status_code == 409:
+            return None, "printer_busy"
+        raise
+    preset = 0 if job.template_id == "default" else int(job.template_id.split(":")[1])
+    # FilaMan scopes saved designs and images by user_id. Pass only the
+    # authorized template owner to the renderer, never their session or roles.
+    renderer = SimpleNamespace(user_id=grant["owner"]) if preset else principal
+    try:
+        image, _ = await render(request, db, renderer, job.spool_id, settings.roll, preset)
+    except HTTPException as exc:
+        if exc.status_code == 422 or (exc.status_code == 404 and exc.detail == "Label preset not found"):
+            return None, "template_unavailable"
+        if exc.status_code in (429, 503):
+            return None, "printer_busy"
+        raise
+    return image, None
+
+
+@router.post("/print-spool")
+async def print_spool(job: PrintRequest, request: Request, db: DBSession,
+                      principal=RequirePermission("spools:read")):
+    deadline = time.monotonic() + 35
+
+    def result(outcome, reason):
+        if outcome == "missing":
+            raise HTTPException(404, "Spool not found")
+        return dict(api_version=1, **job.model_dump(mode="json"), outcome=outcome, reason_code=reason)
+
+    reserved = submitting = False
+    try:
+        async with asyncio.timeout(35):
+            key, grant = await access.authorize(STATE, db, principal)
+            previous = store.reserve(STATE, key, job)
+            if previous:
+                return result(*previous)
+            reserved = True
+            settings = config()
+            image, reason = await prepare(job, request, db, principal, grant, settings)
+            outcome = "not_sent"
+            if image is not None:
+                # A revocation or printer change during rendering cancels this attempt.
+                if store.grant(STATE, key) != grant:
+                    raise HTTPException(403, "Print access changed")
+                if config() != settings:
+                    reason = "printer_error"
+                else:
+                    submitting = True
+                    reply = await run_in_threadpool(bounded_dispatch, deadline, settings, image)
+                    outcome = "confirmed" if reply.get("confirmed") else "sent_unconfirmed"
+    except HTTPException as exc:
+        if not reserved:
+            raise
+        if exc.status_code == 404:
+            outcome, reason = "missing", None
+        elif submitting and exc.status_code in (409, 502):
+            outcome = "outcome_unknown" if exc.detail.get("uncertain") else "not_sent"
+            reason = failure(exc.detail)
+        else:
+            store.finish(STATE, key, job, "not_sent", "printer_error")
+            raise
+    except TimeoutError:
+        outcome, reason = ("outcome_unknown" if submitting else "not_sent"), "timeout"
+    if reserved:
+        store.finish(STATE, key, job, outcome, reason)
+    return result(outcome, reason)

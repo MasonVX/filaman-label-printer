@@ -45,6 +45,13 @@ summary {cursor:pointer; color:var(--accent)}
 pre {font:13px/1.6 monospace; white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; background:var(--field); border-radius:10px}
 output:empty { margin:0 }
 .error { color:var(--error) }
+#accessPanel { margin-top:18px }
+#accessPanel input[type=checkbox] { width:auto; min-height:0; margin:0 8px 0 0; accent-color:var(--accent) }
+#accessTemplates label { display:flex; align-items:center; gap:4px; font-weight:400; margin:8px 0 }
+#accessGrants { display:grid; gap:8px; margin:12px 0 }
+.grant { padding:10px; background:var(--field); border-radius:10px; overflow-wrap:anywhere }
+.grant .row { margin-top:8px }
+#revokeConfirm { margin-top:12px; padding:12px; border:1px solid var(--accent); border-radius:10px }
 @media(max-width:800px){ main { grid-template-columns:1fr } fieldset { padding:17px } }
 @media(max-width:440px){ nav { font-size:13px; gap:8px } .brand { gap:6px; font-size:15px } .brand img { width:30px; height:30px } #spoolFields .split { grid-template-columns:1fr; gap:0 } }
 </style>
@@ -130,6 +137,22 @@ output:empty { margin:0 }
   </details>
 </fieldset>
 </main>
+<fieldset id="accessPanel" disabled>
+  <div class="row"><h2 data-t="accessTitle"></h2><button id="refreshAccess" data-t="refresh"></button></div>
+  <p data-t="accessHint"></p>
+  <label><span data-t="identity"></span><select id="accessIdentity"></select></label>
+  <div id="accessTemplates" role="group" aria-labelledby="accessTemplatesTitle">
+    <label id="accessTemplatesTitle" data-t="allowedTemplates"></label>
+  </div>
+  <label><span data-t="defaultTemplate"></span><select id="accessDefault"></select></label>
+  <div class="row"><button id="saveAccess" class="primary" data-t="saveAccess"></button></div>
+  <output id="accessResult" aria-live="polite"></output>
+  <div id="accessGrants"></div>
+  <section id="revokeConfirm" hidden>
+    <strong id="revokeQuestion"></strong>
+    <div class="row"><button id="cancelRevoke" data-t="cancel"></button><button id="confirmRevoke" data-t="revoke"></button></div>
+  </section>
+</fieldset>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -243,7 +266,26 @@ const strings = {
     "deviceError": "Device error",
     "lowVoltage": "Print head voltage too low",
     "manualStock": "Verify roll manually",
-    "dymoHint": "Check the loaded roll. Printing requires a 32-byte DYMO status reply and an available printer."
+    "dymoHint": "Check the loaded roll. Printing requires a 32-byte DYMO status reply and an available printer.",
+    "accessTitle": "Client printing access",
+    "accessHint": "Grant an authorized client access to selected spool label templates. Clients also need spool read permission.",
+    "identity": "Client identity",
+    "client_device": "Device",
+    "client_user": "User",
+    "client_api_key": "API key",
+    "allowedTemplates": "Allowed templates",
+    "defaultTemplate": "Default template for this client",
+    "saveAccess": "Save access",
+    "refresh": "Refresh",
+    "revoke": "Revoke access",
+    "revokeQuestion": "Revoke access for",
+    "accessSaved": "Access saved.",
+    "accessRevoked": "Access revoked.",
+    "noGrants": "No client access granted.",
+    "noIdentities": "No eligible clients available.",
+    "edit": "Edit",
+    "grantOwner": "This grant was created by another administrator. It can only be revoked here.",
+    "selectTemplate": "Select at least one template and a default."
   },
   "de": {
     "plugins": "Plugins verwalten",
@@ -354,7 +396,26 @@ const strings = {
     "deviceError": "Gerätefehler",
     "lowVoltage": "Druckkopfspannung zu niedrig",
     "manualStock": "Rolle manuell prüfen",
-    "dymoHint": "Eingelegte Rolle prüfen. Zum Drucken muss der DYMO mit 32 Bytes antworten und frei sein."
+    "dymoHint": "Eingelegte Rolle prüfen. Zum Drucken muss der DYMO mit 32 Bytes antworten und frei sein.",
+    "accessTitle": "Druckfreigaben für Clients",
+    "accessHint": "Erlaube einem Client den Druck mit ausgewählten Spulenvorlagen. Der Client benötigt zusätzlich Leserechte für Spulen.",
+    "identity": "Client-Identität",
+    "client_device": "Gerät",
+    "client_user": "Benutzer",
+    "client_api_key": "API-Schlüssel",
+    "allowedTemplates": "Erlaubte Vorlagen",
+    "defaultTemplate": "Standardvorlage für diesen Client",
+    "saveAccess": "Freigabe speichern",
+    "refresh": "Aktualisieren",
+    "revoke": "Freigabe entziehen",
+    "revokeQuestion": "Freigabe entziehen für",
+    "accessSaved": "Freigabe gespeichert.",
+    "accessRevoked": "Freigabe entzogen.",
+    "noGrants": "Keine Client-Freigaben vorhanden.",
+    "noIdentities": "Keine geeigneten Clients verfügbar.",
+    "edit": "Bearbeiten",
+    "grantOwner": "Diese Freigabe wurde von einem anderen Administrator erstellt. Sie kann hier nur entzogen werden.",
+    "selectTemplate": "Wähle mindestens eine Vorlage und eine Standardvorlage."
   }
 };
 let lang = 'en';
@@ -461,13 +522,13 @@ function clearPreview() {
   diagnostics('result');
   $('stock').textContent = $('roll').value + ' · 300 DPI';
 }
-async function request(path, method='GET', png=false, verifiedId=null) {
+async function request(path, method='GET', png=false, verifiedId=null, body=undefined) {
   const options = {method, credentials:'same-origin', cache:'no-store', redirect:'error'};
   if (method !== 'GET') {
     const csrf = document.cookie.split('; ').find(v => v.startsWith('csrf_token='));
     options.headers = {'Content-Type':'application/json', 'X-CSRF-Token':decodeURIComponent(csrf?.slice(11) || '')};
     if (verifiedId) options.headers['X-Preview-Id'] = verifiedId;
-    options.body = JSON.stringify(settings());
+    if (method !== 'DELETE') options.body = JSON.stringify(body === undefined ? settings() : body);
   }
   const response = await fetch(path, options);
   if (!response.ok) {
@@ -611,6 +672,139 @@ $('confirmPrint').onclick = () => {
     show('result', t(job.confirmed === false ? 'unconfirmed' : 'sent') + (job.job ? ' #'+job.job : ''));
   }, true);
 };
+let accessData = null;
+let revokeIdentity = null;
+const selectedTemplates = () => [...$('accessTemplates').querySelectorAll('input:checked')].map(input => input.value);
+function updateAccessDefault(preferred=$('accessDefault').value) {
+  const ids = selectedTemplates();
+  $('accessDefault').replaceChildren(...ids.map(id => {
+    const template = accessData.templates.find(item => item.id === id);
+    return new Option(template?.name || id, id);
+  }));
+  if (ids.includes(preferred)) $('accessDefault').value = preferred;
+  const grant = accessData?.grants.find(item => item.identity === $('accessIdentity').value);
+  $('saveAccess').disabled = !$('accessIdentity').value || !ids.length || grant?.editable === false;
+}
+function editAccess(identity) {
+  if (!accessData || !accessData.identities.some(item => item.id === identity)) return;
+  $('accessIdentity').value = identity;
+  const grant = accessData.grants.find(item => item.identity === identity);
+  const selected = grant?.template_ids || ['default'];
+  const editable = grant?.editable !== false;
+  $('accessTemplates').replaceChildren();
+  const title = document.createElement('label');
+  title.id = 'accessTemplatesTitle';
+  title.textContent = t('allowedTemplates');
+  $('accessTemplates').append(title);
+  for (const template of accessData.templates) {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = template.id;
+    input.checked = selected.includes(template.id);
+    input.disabled = !editable;
+    input.onchange = () => updateAccessDefault();
+    label.append(input, document.createTextNode(template.name));
+    $('accessTemplates').append(label);
+  }
+  $('accessDefault').disabled = !editable;
+  updateAccessDefault(grant?.default_template_id || 'default');
+  if (!editable) show('accessResult', t('grantOwner'));
+}
+function renderAccess(data, preferred) {
+  for (const item of data.identities) {
+    const [kind, id] = item.id.split(':');
+    item.name = t('client_' + kind) + ' #' + id + ' · ' + item.name;
+  }
+  for (const template of data.templates) {
+    if (template.id === 'default') template.name = t('standard');
+  }
+  accessData = data;
+  revokeIdentity = null;
+  $('revokeConfirm').hidden = true;
+  $('accessIdentity').replaceChildren(...data.identities.map(item => new Option(item.name, item.id)));
+  if (data.identities.some(item => item.id === preferred)) $('accessIdentity').value = preferred;
+  if (data.identities.length) editAccess($('accessIdentity').value);
+  else {
+    $('accessTemplates').replaceChildren();
+    $('accessDefault').replaceChildren();
+    $('saveAccess').disabled = true;
+    show('accessResult', t('noIdentities'));
+  }
+  const list = $('accessGrants');
+  list.replaceChildren();
+  if (!data.grants.length) list.textContent = t('noGrants');
+  for (const grant of data.grants) {
+    const row = document.createElement('div');
+    row.className = 'grant';
+    const name = data.identities.find(item => item.id === grant.identity)?.name || grant.identity;
+    const heading = document.createElement('strong');
+    heading.textContent = name;
+    const templates = document.createElement('div');
+    templates.textContent = grant.template_ids.map(id => {
+      const title = data.templates.find(item => item.id === id)?.name || id;
+      return id === grant.default_template_id ? title + ' (' + t('standard') + ')' : title;
+    }).join(' · ');
+    const actions = document.createElement('div');
+    actions.className = 'row';
+    if (grant.editable && data.identities.some(item => item.id === grant.identity)) {
+      const edit = document.createElement('button');
+      edit.textContent = t('edit');
+      edit.onclick = () => { show('accessResult',''); editAccess(grant.identity); $('accessIdentity').focus(); };
+      actions.append(edit);
+    }
+    const revoke = document.createElement('button');
+    revoke.textContent = t('revoke');
+    revoke.onclick = () => {
+      revokeIdentity = grant.identity;
+      $('revokeQuestion').textContent = t('revokeQuestion')+' '+name+'?';
+      $('revokeConfirm').hidden = false;
+      $('cancelRevoke').focus();
+    };
+    actions.append(revoke);
+    row.append(heading, templates, actions);
+    list.append(row);
+  }
+}
+async function accessAction(work) {
+  $('accessPanel').disabled = true;
+  show('accessResult', t('busy'));
+  try { await work(); }
+  catch (error) { show('accessResult', errorText(error), true); }
+  finally { $('accessPanel').disabled = false; }
+}
+async function refreshAccess(preferred) {
+  renderAccess(await request(base + '/access'), preferred);
+}
+$('refreshAccess').onclick = () => accessAction(async () => {
+  await refreshAccess($('accessIdentity').value);
+  if (accessData.identities.length) show('accessResult','');
+});
+$('accessIdentity').onchange = () => { show('accessResult',''); editAccess($('accessIdentity').value); };
+$('saveAccess').onclick = () => {
+  const identity = $('accessIdentity').value;
+  const template_ids = selectedTemplates();
+  const default_template_id = $('accessDefault').value;
+  if (!identity || !template_ids.includes(default_template_id)) {
+    show('accessResult', t('selectTemplate'), true);
+    return;
+  }
+  return accessAction(async () => {
+    await request(base + '/access', 'PUT', false, null, {identity, template_ids, default_template_id});
+    await refreshAccess(identity);
+    show('accessResult', t('accessSaved'));
+  });
+};
+$('cancelRevoke').onclick = () => { revokeIdentity = null; $('revokeConfirm').hidden = true; };
+$('confirmRevoke').onclick = () => {
+  if (!revokeIdentity) return;
+  const identity = revokeIdentity;
+  return accessAction(async () => {
+    await request(base + '/access/' + encodeURIComponent(identity), 'DELETE');
+    await refreshAccess($('accessIdentity').value);
+    show('accessResult', t('accessRevoked'));
+  });
+};
 async function init() {
   freeze(true);
   try {
@@ -630,6 +824,10 @@ async function init() {
       }
     } catch { show('presetNote', t('unavailable'),true); }
     await loadPreview();
+    await accessAction(async () => {
+      await refreshAccess();
+      if (accessData.identities.length) show('accessResult','');
+    });
   } catch (error) {
     show('connection', errorText(error), true);
   }

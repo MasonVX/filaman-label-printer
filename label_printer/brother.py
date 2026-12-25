@@ -6,7 +6,7 @@ from typing import NamedTuple
 from PIL import Image
 
 from . import snmp
-from .common import PrinterError, exchange, make_sample, read_packet
+from .common import PrinterError, exchange, make_sample, read_packet, send_bytes
 
 
 class Stock(NamedTuple):
@@ -104,10 +104,10 @@ def communicate(conn, config, payload, trace):
         if payload is None:
             return {"tcp_only": True, "ready": None}
         trace.step("send_label")
-        conn.sendall(payload)
+        send_bytes(conn, payload, trace, label=True)
         return {"confirmed": False, "message": "Data sent. Printing is unconfirmed."}
     trace.step("send_query")
-    conn.sendall(RASTER + QUERY)
+    send_bytes(conn, RASTER + QUERY, trace)
     trace.step("wait_status")
     info = parse(read_packet(conn, time.monotonic() + 5, trace), roll)
     trace.step("check_status")
@@ -118,7 +118,7 @@ def communicate(conn, config, payload, trace):
     if not info["ready"]:
         raise PrinterError("roll_mismatch" if info["media"] == "mismatch" else "not_ready", info)
     trace.step("send_label")
-    conn.sendall(payload)
+    send_bytes(conn, payload, trace, label=True)
     trace.step("wait_completion")
     deadline = time.monotonic() + 20
     while True:
@@ -126,4 +126,4 @@ def communicate(conn, config, payload, trace):
         if any(reply["errors"]) or reply["state"] not in (1, 5, 6):
             raise PrinterError("unexpected_status", reply)
         if reply["state"] == 1:
-            return {"message": "Printer reported completion."}
+            return {"confirmed": True, "message": "Printer reported completion."}

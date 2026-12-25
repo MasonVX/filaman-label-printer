@@ -5,7 +5,15 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-from fastapi import Request
+from uuid import uuid4
+from unittest.mock import patch
+from fastapi import Request, FastAPI
+from httpx import ASGITransport, AsyncClient
+from app.api.deps import get_db
+from app.core.security import Principal
+from app.models.user import User, UserApiKey
+from app.models.device import Device
+from app.models.label_preset import LabelPreset, label_preset_name_key
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -15,6 +23,85 @@ from app.services.plugin_service import PluginInstallService, _preflight_plugin_
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from label_printer.router import render
+from label_printer import router as plugin
+
+
+async def check_clients(db, spool_id):
+    owner = User(email="owner@example.test", is_superadmin=True)
+    scanner = Device(name="Scanner", device_type="scanner", token_hash="fixture", scopes=["spools:read"])
+    db.add_all([owner, scanner])
+    await db.flush()
+    key = UserApiKey(user_id=owner.id, name="Lab", key_hash="fixture", scopes=["spools:read"])
+    preset = LabelPreset(user_id=owner.id, preset_type="spool", name="Lab",
+        name_key=label_preset_name_key("Lab"), data={"version": 2, "design": {"version": 2,
+        "label": {"widthMm": 60, "heightMm": 40, "marginMm": 1, "border": False},
+        "elements": [{"id": "text", "type": "text", "x": 1, "y": 1, "w": 40, "h": 10,
+                      "template": "{filament.raw_material_weight_g}"}]}})
+    db.add_all([key, preset])
+    await db.commit()
+    user = Principal("session", user_id=owner.id, is_superadmin=True)
+    device = Principal("device", device_id=scanner.id, scopes=scanner.scopes)
+    api_key = Principal("api_key", api_key_id=key.id, user_id=owner.id, scopes=key.scopes, is_superadmin=True)
+    app = FastAPI()
+    app.include_router(plugin.router)
+    app.dependency_overrides[get_db] = lambda: db
+
+    @app.middleware("http")
+    async def principal_fixture(request, call_next):
+        request.state.principal = current
+        return await call_next(request)
+
+    current = None
+    with tempfile.TemporaryDirectory() as work, patch.object(plugin, "STATE", Path(work)/"test.json"), \
+            patch.object(plugin.dymo, "run", return_value={"ready": True}) as driver:
+        async with AsyncClient(transport=ASGITransport(app=app),
+                               base_url="http://example.test/label-printer/") as client:
+            assert (await client.get("capabilities")).status_code == 401
+            current = device
+            assert (await client.get("capabilities")).status_code == 403
+            assert (await client.get("access")).status_code == 403
+            current = user
+            listing = (await client.get("access")).json()
+            subject = f"device:{scanner.id}"
+            template = f"preset:{preset.id}"
+            assert subject in {row["id"] for row in listing["identities"]}
+            grant = dict(identity=subject, template_ids=["default", template], default_template_id=template)
+            assert (await client.put("access", json=grant)).status_code == 200
+            assert (await client.put("access", json=dict(grant, identity=f"api_key:{key.id}"))).status_code == 200
+            assert (await client.put("config", json=dict(ip="192.168.10.8", port=9100,
+                    model="550t", roll="99012"))).status_code == 200
+            current = device
+            assert (await client.get("capabilities")).json()["default_template_id"] == template
+            driver.assert_not_called()
+            job = dict(spool_id=spool_id, template_id=template, request_id=str(uuid4()))
+            response = await client.post("print-spool", json=job)
+            assert response.json().get("outcome") == "sent_unconfirmed", response.text
+            assert driver.call_args.kwargs["image"].getextrema() == (0, 255)
+            assert (await client.post("print-spool", json=job)).json() == response.json()
+            driver.assert_called_once()
+            current = api_key
+            assert (await client.post("print-spool", json=dict(job, template_id="default"))).status_code == 200
+            assert driver.call_count == 2
+            current = device
+            device.scopes = []
+            assert (await client.get("status")).status_code == 403
+            device.scopes = ["spools:read"]
+            await db.delete(preset)
+            await db.commit()
+            assert (await client.get("capabilities")).json()["default_template_id"] is None
+            unavailable = await client.post("print-spool", json=dict(job, request_id=str(uuid4())))
+            assert unavailable.json()["reason_code"] == "template_unavailable"
+            owner.is_superadmin = False
+            await db.commit()
+            assert (await client.get("status")).status_code == 403
+            owner.is_superadmin = True
+            await db.commit()
+            current = user
+            assert (await client.delete("access/" + subject)).status_code == 200
+            current = device
+            assert (await client.post("print-spool", json=job)).status_code == 403
+            assert driver.call_count == 2
+    print("Client grants, renderer, permissions and deduplication OK")
 
 
 async def check(archive):
@@ -53,6 +140,7 @@ async def check(archive):
         if len(sys.argv) > 2:
             image.save(sys.argv[2])
         print("Spool preview OK", image.size)
+        await check_clients(db, spool.id)
     await engine.dispose()
 
 

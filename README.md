@@ -8,7 +8,7 @@ Preview and print a single label from FilaMan on a **DYMO LabelWriter 550 Turbo 
 
 - A POSIX host such as the FilaMan Linux container. Spool previews require the FilaMan SVG label renderer. Samples work without it.
 - A printer reachable from the FilaMan server at a private IPv4 address. DYMO requires two-way RAW communication. Brother supports separate SNMP status checks. Use a trusted local network.
-- The `admin:plugins_manage` permission. Spool labels also require `spools:read`.
+- Plugin administration requires `admin:plugins_manage`. Spool labels also require `spools:read`. Clients can use the printing API with an explicit plugin grant and `spools:read`.
 
 The integration test uses FilaMan 3.14.2 on macOS. The plugin calls the FilaMan renderer directly, so check the spool preview after upgrading FilaMan.
 
@@ -39,7 +39,46 @@ The integration test uses FilaMan 3.14.2 on macOS. The plugin calls the FilaMan 
 
 Printing uses the values currently shown in the form. Saved settings are shared by authorized users in `plugin_state/label_printer.json` under FilaMan’s data directory. If the label changes after previewing, reload the preview before printing.
 
-Each confirmation sends one job. There is no automatic printing on spool creation, background queue or automatic retry. If the connection drops during printing, check the printer before trying again. When reporting an issue, include the roll number, firmware version, status and print head codes. Remove private QR data from any photos.
+Each confirmation sends one job. Clients may explicitly request one label through the API. There is no server-side subscription to spool creation, background queue or automatic retry. If the connection drops during printing, check the printer before trying again. When reporting an issue, include the roll number, firmware version, status and print head codes. Remove private QR data from any photos.
+
+## Client printing API
+
+Label Printer exposes a client API independently of FilaScan. FilaMan users, API keys and devices can request one label when explicitly granted access. The caller decides when to request printing.
+
+In the plugin page, configure the printer and use the client access section to grant an active identity access to specific spool templates. The administrator sharing a saved preset must own it and retain the required permissions. The built-in Default template can also be granted. Choose a default from the allowed templates. A grant never gives the client plugin administration rights. The identity still needs `spools:read`. Revoking a grant prevents further requests.
+
+For devices use `Authorization: Device <token>`. Other clients use FilaMan's native session or API key authentication. Keep tokens out of logs and browser code. Use a scoped API key for external applications. The plugin uses its own saved printer configuration and does not accept a network address or raw printer commands from clients.
+
+All paths below are relative to `/api/v1/label-printer`. Responses include `api_version: 1`.
+
+- `GET /capabilities` lists the configured printer name, whether it is configured, permitted templates and the default template ID. It does not contact the printer. Template IDs are `default` or `preset:<id>`.
+- `GET /status` checks the printer on demand. The status is `ready`, `busy`, `offline`, `unconfigured` or `unknown`, with a nullable `reason_code`. Status alone does not reserve the printer.
+- `POST /print-spool` requests one label. Send a positive integer `spool_id`, a permitted `template_id` and a fresh UUIDv4 `request_id`. If the response is lost, check the printer before issuing a new request. An identical ID identifies the same attempt during the deduplication period. Do not retry automatically.
+
+For example, the request body can be
+
+```json
+{"spool_id": 42, "template_id": "default", "request_id": "6f3a76a1-2db0-46ab-8c4b-5ca9ae52351f"}
+```
+
+A successful HTTP response includes the request ID, spool ID, template ID, `outcome` and nullable `reason_code`. The outcomes are
+
+- `not_sent` means the plugin did not start sending the label.
+- `sent_unconfirmed` means data was sent without reliable physical confirmation.
+- `outcome_unknown` means printing may have started and the outcome is uncertain.
+- `confirmed` requires reliable printer completion evidence.
+
+HTTP 401 and 403 indicate authentication or authorization failures. HTTP 404 indicates an unavailable route or missing spool. HTTP 409 indicates conflicting reuse of a request ID. HTTP 422 indicates invalid input. Printer failures are returned as outcomes with reason codes such as `printer_busy`, `printer_offline`, `printer_unconfigured`, `template_unavailable`, `roll_mismatch`, `printer_error`, `transport_error` and `timeout`.
+
+The plugin keeps request results for 24 hours to deduplicate requests from the same identity. A repeated request with identical data returns the stored result. An in-progress request returns `outcome_unknown` with `request_in_progress`. A server interruption never causes a print to be replayed. Check the physical printer before deliberately creating a new request after an uncertain result.
+
+The server limits status checks to 10 seconds and print attempts to 35 seconds. Allow 15 seconds for status and 40 seconds for printing on the client. No offline queue or automatic retry is provided.
+
+Administrators can manage grants through `GET /access`, `PUT /access` and `DELETE /access/{identity}`. These routes require a user account with `admin:plugins_manage`. Listing or saving grants also requires `spools:read`. Grants use identity IDs such as `device:1`, `user:1` or `api_key:1`. A grant specifies `identity`, `template_ids` and `default_template_id`.
+
+Keep `plugin_state/label_printer.sqlite3` on persistent local storage alongside the settings file. It holds grants and request receipts. Expired receipts are removed on the next print request.
+
+FilaScan integration is planned separately. Its clients can use the same API as other integrations.
 
 ## DYMO LabelWriter 550 Turbo
 
@@ -97,10 +136,10 @@ Run `node tests/plugin-frame.cjs` with Chrome and `playwright-core` installed to
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.3.2.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.4.0.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.3.2`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.4.0`. The release job publishes the tested ZIP and checksum.
 
 ## References
 

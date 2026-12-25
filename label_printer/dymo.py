@@ -5,7 +5,7 @@ import time
 
 from PIL import Image
 
-from .common import PrinterError, exchange, dots, make_sample, read_packet
+from .common import PrinterError, exchange, dots, make_sample, read_packet, send_bytes, bounded_sleep
 
 ROLLS = {"99010": (28, 89), "99012": (36, 89), "99014": (54, 101)}
 MEDIA = ["unknown", "cover_open", "missing", "misloaded", "unrecognized",
@@ -38,7 +38,7 @@ def encode(image, job_id):
 
 
 def status(conn, lock, trace, roll):
-    conn.sendall(bytes([27, 65, lock]))
+    send_bytes(conn, bytes([27, 65, lock]), trace)
     trace.step("wait_completion" if trace.print_started else "wait_status")
     result = read_packet(conn, time.monotonic() + 5, trace)
     trace.step("check_status")
@@ -66,7 +66,7 @@ def initial_status(conn, lock, trace, roll):
     # busy reply without an active job, never on a lost response or after send.
     if info["state"] == 4 and not info["job"] and not info["error_id"]:
         trace.step("wake_wait")
-        time.sleep(3)
+        bounded_sleep(3)
         trace.step("send_query")
         info = status(conn, lock, trace, roll)
     return info
@@ -93,12 +93,12 @@ def communicate(conn, config, payload, trace):
         raise PrinterError("not_ready", info)
     if not info["ready"]:
         # Release only our own idle lock. Never end another host's job.
-        conn.sendall(b"\x1bQ")
+        send_bytes(conn, b"\x1bQ", trace)
         raise PrinterError("roll_mismatch" if info["mismatch"] else "not_ready", info)
     # One label only. Inter-label ESC A 2 is for multi-page jobs.
     trace.step("send_label")
     job, data = payload
-    conn.sendall(data)
+    send_bytes(conn, data, trace, label=True)
     trace.step("send_query")
     reply = status(conn, 0, trace, config.roll)
     if (reply["state"] not in (0, 1) or reply["job"] not in (0, job)

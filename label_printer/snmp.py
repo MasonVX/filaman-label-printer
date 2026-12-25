@@ -4,7 +4,7 @@ import secrets
 import socket
 import time
 
-from .common import PrinterError
+from .common import PrinterError, remaining_timeout, bounded_sleep
 
 # HOST-RESOURCES-MIB and Printer-MIB. All suffix arcs below fit in one octet.
 FIELDS = tuple(
@@ -101,17 +101,24 @@ def decode(data, request_id):
 
 
 def read(ip, trace, timeout=4):
+    remaining_timeout(timeout)
     request_id = (secrets.randbelow(0x7f000000) + 0x01000000).to_bytes(4, "big")
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.settimeout(timeout)
+            sock.settimeout(remaining_timeout(timeout))
             sock.connect((str(ip), 161))
+            sock.settimeout(remaining_timeout(timeout))
             sock.send(request(request_id))
+            sock.settimeout(remaining_timeout(timeout))
             data = sock.recv(4096)
         trace.received += len(data)
         return decode(data, request_id)
     except ValueError as exc:
         raise PrinterError("snmp_invalid") from exc
+    except TimeoutError:
+        # A total budget expiry must propagate as a timeout.
+        remaining_timeout(timeout)
+        raise PrinterError("snmp_unavailable")
     except OSError as exc:
         raise PrinterError("snmp_unavailable") from exc
 
@@ -130,7 +137,7 @@ def monitor(config, trace, before):
     deadline = time.monotonic() + 10
     current = before
     for _ in range(8):
-        time.sleep(1)
+        bounded_sleep(1)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break

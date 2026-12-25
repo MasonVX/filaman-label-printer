@@ -2,6 +2,8 @@
 import errno
 import socket
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -20,6 +22,46 @@ ERRORS = {
     "timeout": "Timed out.",
     "disconnected": "Could not connect to the printer or the connection was interrupted.",
 }
+
+_deadline = ContextVar("printer_deadline", default=None)
+
+
+@contextmanager
+def deadline_at(absolute_monotonic):
+    """Apply a total time budget to transport operations in this worker."""
+    token = _deadline.set(absolute_monotonic)
+    try:
+        yield
+    finally:
+        _deadline.reset(token)
+
+
+def remaining_timeout(limit):
+    deadline = _deadline.get()
+    if deadline is None:
+        return limit
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError
+    return min(limit, remaining)
+
+
+def bounded_sleep(seconds):
+    duration = remaining_timeout(seconds)
+    time.sleep(duration)
+    if duration < seconds:
+        raise TimeoutError
+    remaining_timeout(seconds)
+
+
+def send_bytes(conn, data, trace, *, label=False):
+    # Check the budget before marking a possibly partial print as started.
+    timeout = remaining_timeout(5)
+    if _deadline.get() is not None:
+        conn.settimeout(timeout)
+    if label:
+        trace.print_started = True
+    conn.sendall(data)
 
 
 def dots(mm):
@@ -65,13 +107,13 @@ def read_packet(conn, deadline, trace):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError
-        conn.settimeout(remaining)
+        conn.settimeout(remaining_timeout(remaining))
         chunk = conn.recv(32 - len(result))
         if not chunk:
             raise PrinterError("incomplete")
         result.extend(chunk)
         trace.received += len(chunk)
-    conn.settimeout(5)
+    conn.settimeout(remaining_timeout(5))
     return result
 
 
@@ -91,7 +133,6 @@ class Trace:
         if len(self.steps) < 12:
             self.steps.append({"stage": self.stage, "ms": round((now-self.since)*1000)})
         self.stage, self.since = stage, now
-        self.print_started |= stage == "send_label"
 
     def report(self, error=None):
         now = time.monotonic()
@@ -117,7 +158,7 @@ def exchange(config, payload, communicate, *, before=None, after=None):
                 raise PrinterError(code, status)
             trace.step("connect")
             trace.target += f" / {config.port} TCP"
-        with socket.create_connection((str(config.ip), config.port), timeout=4) as conn:
+        with socket.create_connection((str(config.ip), config.port), timeout=remaining_timeout(4)) as conn:
             result = communicate(conn, config, payload, trace)
         if after:
             trace.step("snmp_counter")

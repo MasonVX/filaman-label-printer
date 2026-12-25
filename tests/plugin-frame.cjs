@@ -8,6 +8,12 @@ const assert = require('node:assert/strict');
     const page = await browser.newPage({viewport:{width:390,height:800}});
     page.setDefaultTimeout(4000);
     const jobs = [], errors = [];
+    const accessRequests = [];
+    const access = {
+      identities:[{id:'device:1',name:'Scanner <one>'},{id:'user:2',name:'User two'}],
+      templates:[{id:'default',name:'Default'},{id:'preset:7',name:'Blue'}],
+      grants:[{identity:'user:2',template_ids:['default'],default_template_id:'default',editable:false}]
+    };
     let blocked = true;
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', m => { if (/confirm|allow-modals/.test(m.text())) errors.push(m.text()); });
@@ -17,6 +23,19 @@ const assert = require('node:assert/strict');
         '<iframe style="width:360px;height:740px" sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-downloads allow-popups-to-escape-sandbox" src="/plugin-page/label-printer"></iframe>'});
       if (path === '/plugin-page/label-printer') return route.fulfill({path:'label_printer/page.html',contentType:'text/html'});
       if (path.endsWith('/me')) return route.fulfill({json:{language:'de'}});
+      if (path.endsWith('/access') && req.method() === 'GET') return route.fulfill({json:access});
+      if (path.endsWith('/access') && req.method() === 'PUT') {
+        const grant = req.postDataJSON();
+        accessRequests.push(['PUT',grant]);
+        access.grants.push({...grant,editable:true});
+        return route.fulfill({json:{ok:true}});
+      }
+      if (path.includes('/access/') && req.method() === 'DELETE') {
+        const identity = decodeURIComponent(path.split('/').pop());
+        accessRequests.push(['DELETE',identity]);
+        access.grants = access.grants.filter(g => g.identity !== identity);
+        return route.fulfill({json:{ok:true}});
+      }
       if (path.endsWith('/config')) return route.fulfill({json:{model:'ql720nw',ip:'192.168.10.8',port:9100,roll:'DK-22205',snmp:true}});
       if (path.includes('/preview') || path.endsWith('.png')) return route.fulfill({
         contentType:'image/svg+xml', headers:{'X-Preview-Id':'id7'},
@@ -79,6 +98,23 @@ const assert = require('node:assert/strict');
     await f.getByText(/#112/).waitFor();
     assert.deepEqual(jobs[4], ['/api/v1/label-printer/spool/7/print',false,'id7']);
     assert.equal(jobs.length,5);
+    await el('accessIdentity').selectOption('device:1');
+    await el('accessTemplates').getByLabel('Blue').check();
+    await el('accessDefault').selectOption('preset:7');
+    await el('saveAccess').click();
+    await f.getByText('Freigabe gespeichert.').waitFor();
+    assert.deepEqual(accessRequests[0], ['PUT',{
+      identity:'device:1',template_ids:['default','preset:7'],default_template_id:'preset:7'
+    }]);
+    await el('accessIdentity').selectOption('user:2');
+    assert(await el('saveAccess').isDisabled());
+    await el('accessGrants').locator('.grant').filter({hasText:'Scanner <one>'}).getByRole('button',{name:'Freigabe entziehen'}).click();
+    await el('cancelRevoke').click();
+    assert.equal(accessRequests.length,1);
+    await el('accessGrants').locator('.grant').filter({hasText:'Scanner <one>'}).getByRole('button',{name:'Freigabe entziehen'}).click();
+    await el('confirmRevoke').click();
+    await f.getByText('Freigabe entzogen.').waitFor();
+    assert.deepEqual(accessRequests[1],['DELETE','device:1']);
     assert.deepEqual(errors, []);
     console.log('Plugin frame passed');
   } finally { await browser.close(); }
