@@ -71,6 +71,24 @@ async def discover_printers():
         raise HTTPException(503, detail={"code": "discoveryFailed"}) from None
 
 
+class IppRange(BaseModel):
+    start: IPv4Address
+    end: IPv4Address
+    offset: int = Field(default=0, strict=True, ge=0, le=255)
+
+
+@admin.post("/ipp/range")
+async def search_range(target: IppRange):
+    first = int(target.start)
+    total = int(target.end) - first + 1
+    if not (ipp.lan(target.start) and ipp.lan(target.end) and target.offset < total <= 256):
+        raise HTTPException(422, detail={"code": "invalidRange"})
+    # The dialog requests the next batch only while it is still open and searching.
+    done = min(total, target.offset + 16)
+    printers = await ipp.find_printers(first + target.offset, first + done)
+    return dict(printers=printers, done=done, total=total)
+
+
 @admin.post("/ipp/inspect")
 async def inspect_printer(target: IppTarget):
     try:

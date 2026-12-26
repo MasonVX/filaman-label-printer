@@ -131,21 +131,25 @@ async def inspect(address, ip=None):
         ip = next((a[4][0] for a in addresses if lan(a[4][0])), None)
     if not ip or not lan(ip):
         raise ValueError
+    async with httpx.AsyncClient(trust_env=False, timeout=4) as client:
+        return await read_printer(client, scheme, host, port, path, ip)
+
+
+async def read_printer(client, scheme, host, port, path, ip):
     # Pin the LAN address while preserving the DNS-SD hostname for TLS and IPP.
     authority = f"{host}:{port}"
     uri = f"{scheme}://{authority}{path}"
     transport = "https" if scheme == "ipps" else "http"
-    async with httpx.AsyncClient(trust_env=False, timeout=4) as client:
-        async with client.stream("POST", f"{transport}://{ip}:{port}{path}",
-                                 headers={"Host": authority, "Content-Type": "application/ipp",
-                                          "Accept-Encoding": "identity"},
-                                 extensions={"sni_hostname": host}, content=query(uri)) as response:
-            response.raise_for_status()
-            data = bytearray()
-            async for chunk in response.aiter_raw():
-                data.extend(chunk)
-                if len(data) > 262144:
-                    raise ValueError
+    async with client.stream("POST", f"{transport}://{ip}:{port}{path}",
+                             headers={"Host": authority, "Content-Type": "application/ipp",
+                                      "Accept-Encoding": "identity"},
+                             extensions={"sni_hostname": host}, content=query(uri)) as response:
+        response.raise_for_status()
+        data = bytearray()
+        async for chunk in response.aiter_raw():
+            data.extend(chunk)
+            if len(data) > 262144:
+                raise ValueError
     attrs = parse(bytes(data))
     model = (attrs["printer-make-and-model"] or [""])[0]
     driver = None
@@ -154,3 +158,18 @@ async def inspect(address, ip=None):
     elif re.search(r"\bDYMO\s+LabelWriter\s+550\s+Turbo\b", model, re.I):
         driver = "550t"
     return dict(ip=ip, uri=uri, model=model, driver=driver, attributes=attrs)
+
+
+async def find_printers(start, end):
+    """Check one small batch using only the standard IPP print resource."""
+    async def check(ip):
+        try:
+            result = await asyncio.wait_for(
+                read_printer(client, "ipp", ip, 631, "/ipp/print", ip), timeout=1.5)
+        except (ValueError, OSError, httpx.HTTPError):
+            return None
+        return dict(ip=ip, uri=result["uri"], name=result["model"], driver=result["driver"])
+
+    async with httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(1.5, connect=0.8)) as client:
+        results = await asyncio.gather(*(check(str(IPv4Address(i))) for i in range(start, end)))
+    return [printer for printer in results if printer]

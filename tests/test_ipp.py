@@ -84,3 +84,20 @@ class IppTests(unittest.IsolatedAsyncioTestCase):
                 ipp, "AsyncServiceBrowser", browse), patch.object(ipp.asyncio, "sleep", AsyncMock()):
             self.assertEqual(await ipp.discover(), [
                 dict(name="My printer", ip="172.16.0.4", uri="ipps://label.local:8631/print")])
+
+    async def test_range_only_includes_valid_ipp_replies(self):
+        def answer(request):
+            self.assertEqual(request.url.port, 631)
+            self.assertEqual(request.url.path, "/ipp/print")
+            self.assertEqual(request.content[:8], bytes.fromhex("0101000b00000001"))
+            if request.url.host == "10.0.0.1":
+                raise httpx.ConnectTimeout("unreachable")
+            if request.url.host == "10.0.0.2":
+                return httpx.Response(200, stream=httpx.ByteStream(b"other service"))
+            return httpx.Response(200, stream=httpx.ByteStream(response(b"Brother HL-L2350DW series")))
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+        with patch.object(httpx, "AsyncClient", return_value=client):
+            self.assertEqual(await ipp.find_printers(0x0a000001, 0x0a000004), [
+                dict(name="Brother HL-L2350DW series", ip="10.0.0.3",
+                     uri="ipp://10.0.0.3:631/ipp/print", driver=None)])

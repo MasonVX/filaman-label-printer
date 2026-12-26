@@ -41,9 +41,28 @@ button:disabled { opacity:.5; cursor:default }
 .hint { font-size:13px; margin:9px 0 20px }
 output { display:block; margin-top:14px; font-size:14px; color:var(--accent); overflow-wrap:anywhere }
 details {margin-top:14px; font-size:14px}
-#ippTools button { margin-top:8px; overflow-wrap:anywhere }
-#ippResults { display:grid; max-height:220px; overflow:auto }
-#ippInfo { white-space:pre-line; max-height:240px; overflow:auto }
+#ippTools { width:min(520px,96vw); max-width:96vw; max-height:94dvh; padding:0; color:inherit; background:var(--panel); border:1px solid var(--line); border-radius:18px }
+#ippTools::backdrop { background:#0009 }
+#ippTools header,#ippTools footer { position:sticky; background:var(--panel); padding:12px 16px; z-index:1 }
+#ippTools header { top:0; border-bottom:1px solid var(--line) }
+#ippTools footer { bottom:0; justify-content:flex-end; border-top:1px solid var(--line) }
+#ippTools article { padding:0 16px 16px }
+#ippTools .split { grid-template-columns:repeat(2,minmax(0,1fr)) }
+#ippTools input { padding-inline:6px; font-size:16px }
+#ippTools progress { width:100%; accent-color:var(--accent); margin-top:10px }
+#ippResults { display:grid; gap:6px; margin-top:10px }
+#ippResults button { text-align:left; overflow-wrap:anywhere; white-space:pre-line }
+#ippResults [aria-pressed=true] { border-color:var(--accent) }
+#ippResults .supported { color:var(--accent) }
+#ippInfo { white-space:pre-line; max-height:24dvh; overflow:auto }
+#inspect { margin-top:8px }
+#ippTools .hint { margin-bottom:10px }
+@media(max-width:480px) {
+  #ippTools { height:96dvh; max-height:96dvh }
+  #ippTools[open] { display:flex; flex-direction:column }
+  #ippTools article { flex:1; overflow:auto }
+  #ippTools footer { padding:10px; gap:6px }
+}
 summary {cursor:pointer; color:var(--accent)}
 pre {font:13px/1.6 monospace; white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; background:var(--field); border-radius:10px}
 output:empty { margin:0 }
@@ -125,16 +144,7 @@ output:empty { margin:0 }
 <p data-t="intro"></p>
 <main>
 <fieldset id="setup" disabled>
-  <div class="row"><h2 data-t="printer"></h2><small>RAW TCP/IP</small></div>
-  <details id="ippTools">
-    <summary data-t="findPrinter"></summary>
-    <button id="discover" data-t="searchLan"></button>
-    <div id="ippResults"></div>
-    <label><span data-t="ippAddress"></span><input id="ippAddress" maxlength="1024" placeholder="ipp://192.168.1.50/ipp/print" autocomplete="off"></label>
-    <button id="inspect" data-t="inspect"></button>
-    <output id="ippInfo" aria-live="polite"></output>
-    <button id="applyPrinter" hidden data-t="applyPrinter"></button>
-  </details>
+  <div class="row"><h2 data-t="printer"></h2><button id="openDiscovery" data-t="findPrinter" aria-haspopup="dialog"></button></div>
   <label><span data-t="model"></span><select id="model"><option value="550t">DYMO LabelWriter 550 Turbo</option><option value="ql720nw">Brother QL-720NW</option></select></label>
   <div class="split">
     <label><span data-t="ip"></span><input id="ip" required maxlength="15" placeholder="192.168.1.50" inputmode="decimal" autocomplete="off"></label>
@@ -223,6 +233,30 @@ output:empty { margin:0 }
   </section>
 </fieldset>
 </section>
+<dialog id="ippTools" aria-labelledby="ippTitle">
+  <header class="row"><h2 id="ippTitle" data-t="findPrinter"></h2><button id="closeDiscovery" aria-labelledby="cancelDiscovery">×</button></header>
+  <article>
+    <div class="split">
+      <label><span data-t="rangeFrom"></span><input id="rangeFrom" maxlength="15" inputmode="decimal" autocomplete="off"></label>
+      <label><span data-t="rangeTo"></span><input id="rangeTo" maxlength="15" inputmode="decimal" autocomplete="off"></label>
+    </div>
+    <p class="hint" data-t="rangeHint"></p>
+    <button id="discover" class="primary" data-t="searchLan"></button>
+    <progress id="ippProgress" hidden aria-labelledby="ippTitle"></progress>
+    <output id="searchStatus" aria-live="polite"></output>
+    <div id="ippResults"></div>
+    <details id="manualIpp">
+      <summary data-t="manualIpp"></summary>
+      <label><span data-t="ippAddress"></span><input id="ippAddress" maxlength="1024" placeholder="ipp://192.168.1.50/ipp/print" autocomplete="off"></label>
+      <button id="inspect" data-t="inspect"></button>
+    </details>
+    <output id="ippInfo" aria-live="polite"></output>
+  </article>
+  <footer class="row">
+    <button id="cancelDiscovery" data-t="cancel"></button>
+    <button id="applyPrinter" class="primary" disabled data-t="applyPrinter"></button>
+  </footer>
+</dialog>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -255,16 +289,24 @@ const strings = {
     "ip": "Private IPv4 address",
     "roll": "Loaded roll",
     "rollHint": "Check the number against the loaded roll. Printing uses the settings shown, even before saving.",
-    "findPrinter": "Find a printer via IPP",
-    "searchLan": "Search network",
+    "findPrinter": "Find printers",
+    "rangeFrom": "From IP",
+    "rangeTo": "To IP",
+    "rangeHint": "Bonjour and up to 256 private IPv4 addresses. Leave both fields empty for Bonjour only.",
+    "manualIpp": "Enter an address manually",
+    "invalidRange": "Enter a valid private IPv4 range of up to 256 addresses.",
+    "stopSearch": "Stop search",
+    "searchStopped": "Search stopped.",
+    "supported": "Supported",
+    "searchLan": "Start search",
+    "applyPrinter": "Apply",
+    "noPrinters": "No printers found. Try a manual address.",
+    "discoveryFailed": "Bonjour unavailable.",
     "ippAddress": "IP address, hostname or IPP(S) URI",
     "inspect": "Check printer",
-    "applyPrinter": "Use for RAW printing (9100)",
     "choosePrinter": "Select a printer to check its capabilities.",
-    "noPrinters": "No Bonjour printers found. Enter the address manually.",
-    "discoveryFailed": "Bonjour unavailable. Enter the address manually.",
     "ippFailed": "IPP query failed. Check the private address, port, path and TLS certificate.",
-    "ippMatch": "Model supported. Check the RAW port and roll before saving.",
+    "ippMatch": "Model supported. Apply sets RAW port 9100. Check the port and roll before saving.",
     "ippUnknown": "No matching print driver in this plugin.",
     "ippFormats": "Formats",
     "ippMedia": "Media",
@@ -420,16 +462,24 @@ const strings = {
     "ip": "Private IPv4-Adresse",
     "roll": "Eingelegte Rolle",
     "rollHint": "Vergleiche die Nummer mit der eingelegten Rolle. Der Druck verwendet die sichtbaren Einstellungen, auch vor dem Speichern.",
-    "findPrinter": "Drucker über IPP finden",
-    "searchLan": "Netzwerk durchsuchen",
+    "findPrinter": "Drucker suchen",
+    "rangeFrom": "Von IP",
+    "rangeTo": "Bis IP",
+    "rangeHint": "Bonjour und bis zu 256 private IPv4-Adressen. Für reine Bonjour-Suche beide Felder leeren.",
+    "manualIpp": "Adresse manuell eingeben",
+    "invalidRange": "Gültigen privaten IPv4-Bereich mit maximal 256 Adressen eingeben.",
+    "stopSearch": "Suche stoppen",
+    "searchStopped": "Suche gestoppt.",
+    "supported": "Unterstützt",
+    "searchLan": "Suche starten",
+    "applyPrinter": "Übernehmen",
+    "noPrinters": "Keine Drucker gefunden. Adresse manuell eingeben.",
+    "discoveryFailed": "Bonjour nicht verfügbar.",
     "ippAddress": "IP-Adresse, Hostname oder IPP(S)-URI",
     "inspect": "Drucker prüfen",
-    "applyPrinter": "Für RAW-Druck übernehmen (9100)",
     "choosePrinter": "Drucker auswählen, um seine Funktionen zu prüfen.",
-    "noPrinters": "Keine Bonjour-Drucker gefunden. Adresse manuell eingeben.",
-    "discoveryFailed": "Bonjour nicht verfügbar. Adresse manuell eingeben.",
     "ippFailed": "IPP-Abfrage fehlgeschlagen. Private Adresse, Port, Pfad und TLS-Zertifikat prüfen.",
-    "ippMatch": "Modell unterstützt. Vor dem Speichern RAW-Port und Rolle prüfen.",
+    "ippMatch": "Modell unterstützt. Übernehmen setzt den RAW-Port auf 9100. Vor dem Speichern Port und Rolle prüfen.",
     "ippUnknown": "Kein passender Druckertreiber im Plugin.",
     "ippFormats": "Formate",
     "ippMedia": "Medien",
@@ -664,8 +714,8 @@ function clearPreview() {
   diagnostics('result');
   $('stock').textContent = $('roll').value + ' · 300 DPI';
 }
-async function request(path, method='GET', png=false, verifiedId=null, body=undefined) {
-  const options = {method, credentials:'same-origin', cache:'no-store', redirect:'error'};
+async function request(path, method='GET', png=false, verifiedId=null, body=undefined, signal=undefined) {
+  const options = {method, signal, credentials:'same-origin', cache:'no-store', redirect:'error'};
   if (method !== 'GET') {
     const csrf = document.cookie.split('; ').find(v => v.startsWith('csrf_token='));
     options.headers = {'Content-Type':'application/json', 'X-CSRF-Token':decodeURIComponent(csrf?.slice(11) || '')};
@@ -749,11 +799,59 @@ function loadPreview() {
 function validPrinter() {
   return $('ip').reportValidity() && $('port').reportValidity();
 }
-function inspectPrinter(address, ip) {
-  $('applyPrinter').hidden = true;
-  $('ippAddress').value = address;
-  return perform('ippInfo', async () => {
-    const result = await request(base+'/ipp/inspect','POST',false,null,{address,ip});
+const found = new Map();
+let scanning, inspecting, selectedPrinter;
+function privateNumber(ip) {
+  const parts = ip.split('.');
+  if (parts.length !== 4 || parts.some(p => !/^(0|[1-9]\d{0,2})$/.test(p) || +p > 255)) return NaN;
+  const [a,b] = parts.map(Number);
+  if (!(a===10 || a===192 && b===168 || a===172 && b>=16 && b<=31)) return NaN;
+  return parts.reduce((n,p) => n*256 + Number(p),0);
+}
+if (privateNumber(location.hostname)) {
+  const prefix = location.hostname.slice(0,location.hostname.lastIndexOf('.')+1);
+  $('rangeFrom').value = prefix+'1';
+  $('rangeTo').value = prefix+'254';
+}
+function resetInspection() {
+  inspecting?.abort();
+  selectedPrinter = null;
+  $('applyPrinter').disabled = true;
+  show('ippInfo','');
+  for (const {button} of found.values()) button.setAttribute('aria-pressed','false');
+}
+function addPrinter(printer) {
+  const url = new URL(printer.uri);
+  const key = printer.ip + ':' + (url.port || '631') + url.pathname;
+  let entry = found.get(key);
+  if (!entry) {
+    const button = document.createElement('button');
+    entry = {button};
+    found.set(key,entry);
+    button.onclick = () => inspectPrinter(entry.uri, entry.ip, entry);
+    $('ippResults').append(button);
+  }
+  if (!entry.uri || printer.uri.startsWith('ipps:')) entry.uri = printer.uri;
+  entry.name = printer.name || entry.name;
+  entry.ip = printer.ip;
+  entry.driver = printer.driver ?? entry.driver;
+  entry.button.classList.toggle('supported',!!entry.driver);
+  entry.button.textContent = [entry.name, [entry.ip,entry.uri.split(':')[0].toUpperCase(),
+    entry.driver && t('supported')].filter(Boolean).join(' · ')].filter(Boolean).join('\n');
+}
+async function inspectPrinter(address, ip, entry) {
+  resetInspection();
+  entry?.button.setAttribute('aria-pressed','true');
+  inspecting = new AbortController();
+  const {signal} = inspecting;
+  show('ippInfo',t('busy'));
+  try {
+    const result = await request(base+'/ipp/inspect','POST',false,null,{address,ip},signal);
+    if (signal.aborted) return;
+    if (entry) {
+      entry.driver = result.driver;
+      addPrinter({...result,name:result.model});
+    }
     const attrs = result.attributes;
     const state = {3:t('state3'),4:t('state4'),5:t('ippStopped')}[attrs['printer-state'][0]];
     const lines = [result.model, result.uri, state, ...attrs['printer-resolution-supported']];
@@ -761,37 +859,81 @@ function inspectPrinter(address, ip) {
       if (attrs[key].length) lines.push(t(label)+' · '+attrs[key].join(', '));
     }
     show('ippInfo', [t(result.driver ? 'ippMatch' : 'ippUnknown'),...lines].filter(Boolean).join('\n'));
-    if (!result.driver) return;
-    $('applyPrinter').hidden = false;
-    $('applyPrinter').onclick = () => {
-      const changed = $('model').value !== result.driver;
-      $('model').value = result.driver;
-      $('ip').value = result.ip;
-      $('port').value = 9100;
-      $('ippTools').open = false;
-      $(changed ? 'model' : 'ip').dispatchEvent(new Event('input',{bubbles:true}));
-    };
-  });
-}
-$('inspect').onclick = () => inspectPrinter($('ippAddress').value.trim());
-$('discover').onclick = () => perform('ippInfo', async () => {
-  $('applyPrinter').hidden = true;
-  $('ippResults').replaceChildren();
-  const printers = await request(base+'/ipp/discover','POST',false,null,{});
-  for (const printer of printers) {
-    const button = document.createElement('button');
-    button.textContent = [printer.name,printer.ip,printer.uri].join(' · ');
-    button.onclick = () => inspectPrinter(printer.uri,printer.ip);
-    $('ippResults').append(button);
+    selectedPrinter = result;
+    $('applyPrinter').disabled = !result.driver;
+  } catch (error) {
+    if (!signal.aborted) show('ippInfo',errorText(error),true);
   }
-  show('ippInfo',t(printers.length ? 'choosePrinter' : 'noPrinters'));
-});
-$('setup').oninput = event => {
-  if (event.target === $('ippAddress')) {
-    $('applyPrinter').hidden = true;
-    show('ippInfo','');
+  if (!signal.aborted) $('ippInfo').scrollIntoView({block:'nearest'});
+}
+function stopSearch() {
+  scanning?.abort();
+  scanning = null;
+  $('discover').textContent = t('searchLan');
+  $('rangeFrom').disabled = $('rangeTo').disabled = false;
+  $('ippProgress').hidden = true;
+}
+$('discover').onclick = async () => {
+  if (scanning) {
+    stopSearch();
+    show('searchStatus',t('searchStopped'));
     return;
   }
+  const start = $('rangeFrom').value.trim(), end = $('rangeTo').value.trim();
+  const count = privateNumber(end)-privateNumber(start)+1;
+  if ((start || end) && !(count>=1 && count<=256)) return show('searchStatus',t('invalidRange'),true);
+  resetInspection();
+  found.clear();
+  $('ippResults').replaceChildren();
+  scanning = new AbortController();
+  const {signal} = scanning;
+  $('rangeFrom').disabled = $('rangeTo').disabled = true;
+  $('discover').textContent = t('stopSearch');
+  const bar = $('ippProgress');
+  bar.hidden = false;
+  bar.removeAttribute('value');
+  show('searchStatus',t('busy'));
+  const post = (path, body) => request(base+'/ipp/'+path,'POST',false,null,body,signal);
+  async function searchRange() {
+    if (!start) return;
+    bar.max = count;
+    bar.value = 0;
+    while (!signal.aborted && bar.value < count) {
+      const result = await post('range',{start,end,offset:bar.value});
+      if (signal.aborted) return;
+      result.printers.forEach(addPrinter);
+      bar.value = result.done;
+      show('searchStatus',result.done+' / '+count+' · '+Math.round(result.done/count*100)+' %');
+    }
+  }
+  const outcomes = await Promise.allSettled([
+    post('discover',{}).then(list => { if (!signal.aborted) list.forEach(addPrinter); }),
+    searchRange()
+  ]);
+  if (signal.aborted) return;
+  stopSearch();
+  const errors = outcomes.filter(o => o.status==='rejected').map(o => errorText(o.reason));
+  show('searchStatus',[...errors, t(found.size ? 'choosePrinter' : 'noPrinters')].join(' '),!!errors.length);
+};
+$('openDiscovery').onclick = () => $('ippTools').showModal();
+$('closeDiscovery').onclick = $('cancelDiscovery').onclick = () => $('ippTools').close();
+$('ippTools').onclose = () => {
+  if (scanning) show('searchStatus',t('searchStopped'));
+  stopSearch();
+  resetInspection();
+  $('manualIpp').open = false;
+};
+$('ippAddress').oninput = resetInspection;
+$('inspect').onclick = () => inspectPrinter($('ippAddress').value.trim());
+$('applyPrinter').onclick = () => {
+  const changed = $('model').value !== selectedPrinter.driver;
+  $('model').value = selectedPrinter.driver;
+  $('ip').value = selectedPrinter.ip;
+  $('port').value = 9100;
+  $('ippTools').close();
+  $(changed ? 'model' : 'ip').dispatchEvent(new Event('input',{bubbles:true}));
+};
+$('setup').oninput = event => {
   closeConfirmation();
   diagnostics('connection');
   diagnostics('result');

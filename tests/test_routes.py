@@ -341,3 +341,20 @@ class Routes(unittest.TestCase):
             self.assertEqual(self.client.post("ipp/discover").status_code, 403)
             self.assertEqual(self.client.post("ipp/inspect", json={"address":"10.1.1.1"}).status_code, 403)
             discover.assert_awaited_once()
+
+    def test_ipp_range_limits_permissions_and_batches(self):
+        def search(start="10.0.0.0", end="10.0.0.255", offset=0):
+            return self.client.post("ipp/range", json=dict(start=start, end=end, offset=offset))
+
+        with patch.object(self.api.ipp, "find_printers", return_value=[]) as find:
+            self.assertEqual(search().json(), dict(printers=[], total=256, done=16))
+            find.assert_awaited_once_with(0x0a000000, 0x0a000010)
+            self.assertEqual(search(end="10.0.0.16", offset=16).json()["done"], 17)
+            find.assert_awaited_with(0x0a000010, 0x0a000011)
+            for args in [("10.0.0.0", "10.0.1.0"), ("10.0.0.3", "10.0.0.1"),
+                         ("127.0.0.1", "127.0.0.1"), ("192.168.255.255", "192.169.0.0"),
+                         ("10.0.0.1", "10.0.0.2", 2)]:
+                self.assertEqual(search(*args).status_code, 422)
+            self.client.headers["scopes"] = "spools:read"
+            self.assertEqual(search().status_code, 403)
+            self.assertEqual(find.await_count, 2)

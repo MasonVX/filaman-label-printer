@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
   try {
     const page = await browser.newPage({viewport:{width:390,height:800}});
     page.setDefaultTimeout(4000);
-    const jobs = [], errors = [];
+    const jobs = [], errors = [], batches = [];
     const accessRequests = [];
     const access = {
       identities:[{id:'device:1',name:'Scanner <one>'},{id:'user:2',name:'User two'}],
@@ -37,6 +37,13 @@ const assert = require('node:assert/strict');
         access.grants = access.grants.filter(g => g.identity !== identity);
         return route.fulfill({json:{ok:true}});
       }
+      if (path.endsWith('/ipp/range')) {
+        const {start,end,offset} = req.postDataJSON();
+        batches.push([start,end,offset]);
+        if (offset) await new Promise(resolve => setTimeout(resolve,300));
+        return route.fulfill({json:{done:offset+16,printers:offset ? [] : [
+          {name:'QL <one>',ip:'192.168.10.11',uri:'ipp://192.168.10.11:631/ipp/print',driver:'ql720nw'}]}});
+      }
       if (path.endsWith('/ipp/discover')) return route.fulfill({json:[
         {name:'QL <one>',ip:'192.168.10.11',uri:'ipp://label.local:631/ipp/print'}]});
       if (path.endsWith('/ipp/inspect')) {
@@ -62,7 +69,7 @@ const assert = require('node:assert/strict');
       }
       return route.fulfill({json:[]});
     });
-    await page.goto('http://test.local/');
+    await page.goto('http://192.168.10.5/');
     const f = page.frameLocator('iframe'), el = id => f.locator('#'+id);
     await el('openSettings').click();
     await el('print').click();
@@ -128,14 +135,33 @@ const assert = require('node:assert/strict');
     await f.getByText('Freigabe entzogen.').waitFor();
     assert.deepEqual(accessRequests[1],['DELETE','device:1']);
     const previousSaves = saves;
-    await el('ippTools').locator('summary').click();
+    await el('openDiscovery').click();
+    assert.equal(await el('rangeFrom').inputValue(),'192.168.10.1');
+    assert.equal(await el('rangeTo').inputValue(),'192.168.10.254');
+    assert(await el('ippTools').evaluate(e => e.scrollWidth <= e.clientWidth));
+    await el('rangeTo').fill('192.168.11.2');
+    await el('discover').click();
+    await el('searchStatus').getByText(/256/).waitFor();
+    assert.equal(batches.length,0);
+    await el('rangeTo').fill('192.168.10.48');
+    await el('discover').click();
+    await el('searchStatus').getByText(/33 %/).waitFor();
+    await el('discover').click();
+    await el('searchStatus').getByText(/gestoppt/).waitFor();
+    await el('cancelDiscovery').click();
+    await el('openDiscovery').click();
+    await el('manualIpp').locator('summary').click();
     await el('ippAddress').fill('other.local');
     await el('inspect').click();
     await el('ippInfo').getByText(/Kein passender/).waitFor();
-    assert(await el('applyPrinter').isHidden());
+    assert(await el('applyPrinter').isDisabled());
+    await el('rangeTo').fill('192.168.10.32');
     await el('discover').click();
-    await el('ippResults').getByText(/QL <one>/).click();
-    await el('applyPrinter').waitFor();
+    await el('searchStatus').getByText(/auswählen/).waitFor();
+    assert.equal(await el('ippResults').locator('button').count(),1);
+    assert.deepEqual(batches.map(b => b[2]),[0,16,0,16]);
+    await el('ippResults').getByText(/Unterstützt/).click();
+    await el('ippInfo').getByText(/Angehalten/).waitFor();
     assert.match(await el('ippInfo').textContent(), /Angehalten/);
     assert.equal(await el('model').inputValue(), '550t');
     await el('applyPrinter').click();
@@ -144,6 +170,16 @@ const assert = require('node:assert/strict');
     assert.equal(await el('port').inputValue(), '9100');
     assert.equal(saves,previousSaves);
     assert.equal(jobs.length,5);
+    await page.goto('http://test.local/');
+    await el('openSettings').click();
+    await el('openDiscovery').click();
+    assert.equal(await el('rangeFrom').inputValue(),'');
+    assert.equal(await el('rangeTo').inputValue(),'');
+    await el('discover').click();
+    await el('ippResults').getByText(/QL <one>/).waitFor();
+    assert.equal(batches.length,4);
+    await page.keyboard.press('Escape');
+    await el('ippTools').waitFor({state:'hidden'});
     assert.deepEqual(errors, []);
     console.log('Plugin frame passed');
   } finally { await browser.close(); }

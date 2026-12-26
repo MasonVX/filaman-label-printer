@@ -20,11 +20,13 @@ The integration test uses FilaMan 3.14.2 on macOS. The plugin calls the FilaMan 
 
 ## Find a printer via IPP
 
-Open **Settings → Find a printer via IPP → Search network**. The FilaMan server browses Bonjour announcements for IPP and IPPS for two seconds. Select a result to read its model, state, resolutions, media and document formats. Only the selected printer receives an IPP request. Some devices omit attributes or announce both protocols.
+Open **Settings → Find printers**. When the browser URL contains a private IPv4 address, the dialog suggests addresses 1 to 254 in the same /24. Check the range before starting. This is a suggestion based on the URL, not a detected network mask. For hostnames and public URLs both fields start empty.
 
-If multicast does not reach the server (for example in a container), enter a private IPv4 address, a resolvable hostname or a full URI such as `ipps://label.local:631/ipp/print`. A bare address uses IPP on port 631 with path `/ipp/print`. IPPS requires a certificate trusted by the server.
+**Start search** runs Bonjour discovery for IPP and IPPS on the FilaMan server. If both range fields are filled, the server also requests IPP printer attributes from `ipp://<address>:631/ipp/print` at up to 256 private IPv4 addresses. This works without multicast if the container can reach the printers directly. Leave both fields empty for Bonjour alone. Results appear in batches. Stopping or closing the dialog prevents further batches. Up to 16 pending queries may finish.
 
-**Use for RAW printing (9100)** copies a recognized model and address into the form. Verify the RAW port, roll and status method, then save. IPP inspection does not test RAW connectivity or print a label. Other IPP printers can be inspected but cannot be used for printing. The plugin manager installs `zeroconf` for discovery.
+Select a result to inspect its model, state, resolutions, media and document formats. Some devices omit attributes. If a device is missing, expand **Enter an address manually** and try a private IPv4 address, a resolvable hostname or a full URI such as `ipps://label.local:631/ipp/print`. IPPS requires a certificate trusted by the server.
+
+**Apply** copies a supported model and address into the form and sets the RAW port to `9100`. Verify the port, roll and status method before saving. IPP inspection does not test RAW connectivity or print a label. Other IPP printers can be inspected but cannot be used for printing. The plugin manager installs `zeroconf` for discovery.
 
 ## Print your first label
 
@@ -152,10 +154,10 @@ Run `node tests/quick-frame.cjs` to exercise spool search, preview and printing 
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.6.0.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.6.1.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.6.0`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.6.1`. The release job publishes the tested ZIP and checksum.
 
 ## References
 
