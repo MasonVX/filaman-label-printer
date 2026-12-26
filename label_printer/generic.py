@@ -152,7 +152,7 @@ async def execute(config, printing, image):
     target = scheme, host, config.port, path, ip
     started = False
     try:
-        async with httpx.AsyncClient(trust_env=False, timeout=5) as client:
+        async with ipp.printer_client(getattr(config, "certificate_sha256", None), 5) as client:
             info = await asyncio.wait_for(ipp.read_printer(client, *target), remaining_timeout(6))
             attrs = info["attributes"]
             if attrs["operations-supported"] and 2 not in attrs["operations-supported"]:
@@ -183,6 +183,8 @@ async def execute(config, printing, image):
             job = reply["job-id"][0]
             confirmed = await confirm_job(client, target, info, reply, job)
             return dict(job=job, confirmed=confirmed)
+    except ipp.CertificateChanged as exc:
+        raise PrinterError("ippCertChanged") from exc
     except (TimeoutError, httpx.TimeoutException) as exc:
         raise PrinterError("timeout", uncertain=started) from exc
     except (httpx.HTTPError, OSError, ValueError) as exc:

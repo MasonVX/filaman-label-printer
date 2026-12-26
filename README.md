@@ -28,9 +28,19 @@ Open **Settings → Find printers**. New configurations default to **Generic (IP
 
 **Start search** runs Bonjour discovery for IPP and IPPS on the FilaMan server. If both range fields are filled, the server also requests IPP printer attributes from `ipp://<address>:631/ipp/print` at up to 256 private IPv4 addresses. This works without multicast if the container can reach the printers directly. Leave both fields empty for Bonjour alone. Results appear in batches. Stopping or closing the dialog prevents further batches. Up to 16 pending queries may finish.
 
-Select a result to inspect its model, state, resolutions, media and document formats. Some devices omit attributes. If a device is missing, expand **Enter an address manually** and try a private IPv4 address, a resolvable hostname or a full URI such as `ipps://label.local:631/ipp/print`. IPPS requires a certificate trusted by the server. If inspection fails, check the resolved request URI, elapsed time and any HTTP or IPP status code shown in the dialog.
+Select a result to inspect its model, state, resolutions, media and document formats. Some devices omit attributes. If a device is missing, expand **Enter an address manually** and try a private IPv4 address, a resolvable hostname or a full URI such as `ipps://label.local:631/ipp/print`. If the printer returns HTTP 426, discovery and manual inspection try IPPS on the same host, port and path. If inspection fails, check the resolved request URI, elapsed time and any HTTP or IPP status code shown in the dialog.
 
 **Apply** fills the form without saving. The dedicated Brother and DYMO drivers take priority for recognized models and use RAW port 9100. Other printers advertising PWG Raster or PDF are candidates for the generic driver. The plugin manager installs `zeroconf` for discovery.
+
+## Self-signed IPPS certificates
+
+A printer with a self-signed certificate can appear as **Check certificate** before its model is known. Select it or enter its IP address manually. The plugin obtains the SHA-256 fingerprint using a TLS handshake without sending application data over that unverified connection.
+
+1. Compare the entire fingerprint with an independently trusted copy of the printer certificate. Cancel if you cannot verify it.
+2. Select **Trust this certificate** to query the printer using that exact certificate. Check the printer identity and media.
+3. Choose **Apply** and **Save** to persist the fingerprint in the printer settings.
+
+For this endpoint the exact certificate fingerprint replaces the usual CA and hostname checks. Other printers retain standard TLS verification. The plugin uses aiohttp to check the fingerprint on each new pinned connection before sending any HTTP request. A changed certificate blocks printing. Verify the replacement in **Find printers** before saving again. Editing the endpoint or changing the driver clears the selection. No container trust-store changes are needed.
 
 ## Generic IPP printing
 
@@ -168,10 +178,10 @@ Run `node tests/quick-frame.cjs` to exercise spool search, preview and printing 
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.7.2.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.8.0.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.7.2`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.8.0`. The release job publishes the tested ZIP and checksum.
 
 ## References
 

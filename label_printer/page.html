@@ -54,6 +54,9 @@ details {margin-top:14px; font-size:14px}
 #ippResults button { text-align:left; overflow-wrap:anywhere; white-space:pre-line }
 #ippResults [aria-pressed=true] { border-color:var(--accent) }
 #ippResults .supported { color:var(--accent) }
+#trustPanel { margin-top:12px; padding:14px; border:1px solid #d99a37; border-radius:12px; overflow-wrap:anywhere }
+#trustPanel code,#savedFingerprint { display:block; font-size:13px; overflow-wrap:anywhere; margin:8px 0 }
+#trustPanel p { margin:8px 0 }
 #ippInfo { white-space:pre-line; max-height:24dvh; overflow:auto }
 #inspect { margin-top:8px }
 #ippTools .hint { margin-bottom:10px }
@@ -162,6 +165,7 @@ output:empty { margin:0 }
   <div id="ippOptions" hidden>
     <label>IPP URI<input id="ippUri" maxlength="1024" placeholder="ipp://192.168.1.50:631/ipp/print" autocomplete="off"></label>
     <p class="hint" data-t="ippUriHint"></p>
+    <div id="pinned" hidden><strong data-t="trustedCert"></strong><code id="savedFingerprint"></code></div>
     <p class="hint" data-t="sheetHint"></p>
   </div>
   <label><span data-t="roll"></span>
@@ -265,6 +269,13 @@ output:empty { margin:0 }
       <button id="inspect" data-t="inspect"></button>
     </details>
     <output id="ippInfo" aria-live="polite"></output>
+    <section id="trustPanel" hidden aria-live="polite">
+      <strong id="trustTitle"></strong>
+      <p id="trustHost"></p>
+      <code id="fingerprint"></code>
+      <p data-t="trustHint"></p>
+      <button id="trustCertificate" data-t="trustCertificate"></button>
+    </section>
   </article>
   <footer class="row">
     <button id="cancelDiscovery" data-t="cancel"></button>
@@ -338,6 +349,12 @@ const strings = {
     "ippConnect": "Could not connect to the printer. Check the address and port.",
     "ippConnectTimeout": "Connection timed out. Check reachability from the FilaMan server.",
     "ippReadTimeout": "Connected, but the printer did not reply in time.",
+    "ippCertChanged": "Printer certificate changed. Printing blocked. Verify the new fingerprint in Find printers.",
+    "ippSelfSigned": "Self-signed printer certificate",
+    "trustHint": "Compare this SHA-256 fingerprint with a trusted source before accepting. Only this certificate will be trusted. Apply and save to keep this choice.",
+    "trustCertificate": "Trust this certificate",
+    "trustedCert": "Trusted printer certificate",
+    "checkCert": "Check certificate",
     "ippTls": "TLS negotiation failed. Check the hostname and certificate.",
     "ippHttp": "HTTP request rejected or redirected. Check the IPP address and access settings.",
     "ippReply": "The response did not contain usable IPP printer attributes.",
@@ -533,6 +550,12 @@ const strings = {
     "ippConnect": "Verbindungsaufbau fehlgeschlagen. Adresse und Port prüfen.",
     "ippConnectTimeout": "Zeitüberschreitung beim Verbindungsaufbau. Erreichbarkeit vom FilaMan-Server prüfen.",
     "ippReadTimeout": "Verbindung hergestellt. Der Drucker hat nicht rechtzeitig geantwortet.",
+    "ippCertChanged": "Druckerzertifikat geändert. Druck gesperrt. Neuen Fingerabdruck über die Druckersuche prüfen.",
+    "ippSelfSigned": "Selbstsigniertes Druckerzertifikat",
+    "trustHint": "Vergleiche den SHA-256-Fingerabdruck vor der Freigabe mit einer vertrauenswürdigen Quelle. Die Freigabe gilt nur für dieses Zertifikat. Zum Beibehalten übernehmen und speichern.",
+    "trustCertificate": "Diesem Zertifikat vertrauen",
+    "trustedCert": "Freigegebenes Druckerzertifikat",
+    "checkCert": "Zertifikat prüfen",
     "ippTls": "TLS-Verbindung fehlgeschlagen. Hostname und Zertifikat prüfen.",
     "ippHttp": "HTTP-Anfrage abgelehnt oder umgeleitet. IPP-Adresse und Zugriffsrechte prüfen.",
     "ippReply": "Die Antwort enthielt keine verwertbaren IPP-Druckereigenschaften.",
@@ -749,7 +772,15 @@ function updateMode() {
   document.querySelector('[data-t="rawWarning"]').hidden = method !== 'raw';
   $('status').textContent = t(($('model').value === 'ql720nw' && $('method').value === 'raw') ? 'tcpCheck' : 'status');
 }
+let approvedPin = null;
+const digestText = pin => 'SHA-256 · '+pin.toUpperCase().match(/../g).join(':');
+function setCertificate(pin) {
+  approvedPin = pin || null;
+  $('pinned').hidden = !approvedPin;
+  $('savedFingerprint').textContent = approvedPin ? digestText(approvedPin) : '';
+}
 const settings = () => ({
+  ...(approvedPin ? {certificate_sha256:approvedPin} : {}),
   ...($('printerName').value.trim() ? {printer_name:$('printerName').value.trim()} : {}),
   ...($('model').value === 'ipp' && $('ippUri').value.trim() ? {ipp_uri:$('ippUri').value.trim()} : {}),
   snmp: $('model').value === 'ql720nw' && $('method').value === 'snmp',
@@ -885,6 +916,8 @@ if (privateNumber(location.hostname)) {
 function resetInspection() {
   inspecting?.abort();
   selectedPrinter = null;
+  $('trustPanel').hidden = true;
+  $('trustCertificate').onclick = null;
   $('applyPrinter').disabled = true;
   show('ippInfo','');
   for (const {button} of found.values()) button.setAttribute('aria-pressed','false');
@@ -902,21 +935,42 @@ function addPrinter(printer) {
   }
   if (!entry.uri || printer.uri.startsWith('ipps:')) entry.uri = printer.uri;
   entry.name = printer.name || entry.name;
+  if (printer.trust_required) entry.checkCert = true;
+  if (printer.attributes) entry.checkCert = false;
   entry.ip = printer.ip;
   entry.driver = printer.driver ?? entry.driver;
   entry.button.classList.toggle('supported',!!entry.driver);
   entry.button.textContent = [entry.name, [entry.ip,entry.uri.split(':')[0].toUpperCase(),
-    entry.driver && t('supported')].filter(Boolean).join(' · ')].filter(Boolean).join('\n');
+    entry.checkCert ? t('checkCert') : entry.driver && t('supported')].filter(Boolean).join(' · ')].filter(Boolean).join('\n');
 }
-async function inspectPrinter(address, ip, entry) {
+async function inspectPrinter(address, ip, entry, pin=null) {
   resetInspection();
   entry?.button.setAttribute('aria-pressed','true');
   inspecting = new AbortController();
   const {signal} = inspecting;
   show('ippInfo',t('busy'));
   try {
-    const result = await request(base+'/ipp/inspect','POST',false,null,{address,ip},signal);
+    const current = settings();
+    if (!pin && approvedPin && (!ip || ip === current.ip) &&
+        (address === current.ipp_uri || address === current.ip)) {
+      address = current.ipp_uri;
+      ip = current.ip;
+      pin = approvedPin;
+    }
+    const result = await request(base+'/ipp/inspect','POST',false,null,
+      {address,ip,...(pin ? {certificate_sha256:pin} : {})},signal);
     if (signal.aborted) return;
+    if (result.trust_required) {
+      show('ippInfo','');
+      $('trustTitle').textContent = t(result.trust_required);
+      $('trustHost').textContent = result.uri+' · '+result.ip;
+      $('fingerprint').textContent = digestText(result.fingerprint);
+      $('trustCertificate').onclick = () => inspectPrinter(result.uri,result.ip,entry,result.fingerprint);
+      $('trustPanel').hidden = false;
+      $('trustPanel').scrollIntoView({block:'nearest'});
+      return;
+    }
+    result.certificate_sha256 = pin;
     if (entry) {
       entry.driver = result.driver;
       addPrinter({...result,name:result.model});
@@ -1003,6 +1057,7 @@ $('applyPrinter').onclick = () => {
   $('ip').value = selectedPrinter.ip;
   const generic = selectedPrinter.driver === 'ipp';
   $('ippUri').value = generic ? selectedPrinter.uri : '';
+  setCertificate(generic && selectedPrinter.certificate_sha256);
   $('port').value = generic ? (new URL(selectedPrinter.uri).port || 631) : 9100;
   const current = $('roll').value;
   if (changed) {
@@ -1022,6 +1077,7 @@ $('setup').oninput = event => {
   diagnostics('result');
   show('result','');
   show('connection', t('dirty'));
+  if (['ip','port','ippUri','model'].includes(event.target.id)) setCertificate(null);
   if (event.target === $('model')) {
     $('port').value = $('model').value === 'ipp' ? 631 : 9100;
     $('ippUri').value = '';
@@ -1253,6 +1309,7 @@ async function init() {
     if (cfg) $('roll').value = cfg.roll;
     $('printerName').value = cfg?.printer_name || '';
     $('ippUri').value = cfg?.ipp_uri || '';
+    setCertificate(cfg?.certificate_sha256);
     $('method').value = cfg?.raw_only ? 'raw' : cfg?.model === 'ql720nw' && !cfg.snmp ? 'raster' : 'snmp';
     updateMode();
     try {

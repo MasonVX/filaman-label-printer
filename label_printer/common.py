@@ -8,6 +8,7 @@ from contextvars import ContextVar
 from PIL import Image, ImageDraw, ImageFont
 
 ERRORS = {
+    "ippCertChanged": "Printer certificate changed. Printing blocked. Verify the new fingerprint in Find printers.",
     "ippMediaMismatch": "The selected size is not reported as supported or loaded.",
     "ippFormat": "No compatible IPP print format or resolution.",
     "ippRejected": "The printer rejected the IPP job.",

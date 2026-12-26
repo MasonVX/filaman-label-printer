@@ -8,7 +8,7 @@ from ipaddress import IPv4Address
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from types import SimpleNamespace
-from typing import Literal
+from typing import Annotated, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Response, Header, Request, Query
@@ -29,6 +29,7 @@ STATE = DATA_DIR / "plugin_state" / "label_printer.json"
 DRIVERS = {"550t": dymo, "ql720nw": brother, "ipp": generic}
 BY_ROLL = {roll: driver for driver in DRIVERS.values() for roll in driver.ROLLS}
 Roll = Literal[*BY_ROLL]
+Fingerprint = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
 
 class Settings(BaseModel):
@@ -38,6 +39,7 @@ class Settings(BaseModel):
     port: int = Field(strict=True, ge=1, le=65535)
     roll: Roll
     printer_name: str | None = Field(None, max_length=80)
+    certificate_sha256: Fingerprint | None = None
     ipp_uri: str | None = Field(None, max_length=1024)
     snmp: bool = Field(False, strict=True)
     raw_only: bool = Field(False, strict=True)
@@ -49,6 +51,8 @@ class Settings(BaseModel):
 
     @model_validator(mode="after")
     def check_roll(self):
+        if self.certificate_sha256 and (not self.ipp_uri or ipp.endpoint(self.ipp_uri)[0] != "ipps"):
+            raise ValueError("Certificate trust requires IPPS.")
         if self.ipp_uri is not None:
             _, host, port, _ = ipp.endpoint(self.ipp_uri)
             if self.model != "ipp" or port != self.port or (
@@ -71,6 +75,7 @@ class Settings(BaseModel):
 
 
 class IppTarget(BaseModel):
+    certificate_sha256: Fingerprint | None = None
     address: str = Field(min_length=1, max_length=1024)
     ip: IPv4Address | None = None
 
@@ -109,8 +114,14 @@ async def inspect_printer(target: IppTarget):
         scheme, host, port, path = ipp.endpoint(target.address)
         uri = f"{scheme}://{host}:{port}{path}"
         ip = str(target.ip) if target.ip else None
-        result = await asyncio.wait_for(ipp.inspect(target.address, ip), timeout=6)
+        result = await asyncio.wait_for(ipp.inspect(target.address, ip, target.certificate_sha256), timeout=8)
+        if result.get("trust_required"):
+            return result
         attrs = result["attributes"]
+        # A certificate approval must never silently select an unencrypted RAW driver.
+        if target.certificate_sha256:
+            formats = attrs["document-format-supported"]
+            result["driver"] = "ipp" if {generic.PWG, generic.PDF}.intersection(formats) else None
         names = attrs["media-ready"] or attrs["media-supported"]
         result["profiles"] = [roll for roll in generic.ROLLS if generic.media_name(roll, names)]
         return result

@@ -50,6 +50,14 @@ const assert = require('node:assert/strict');
         const {address,ip} = req.postDataJSON();
         if (address === '192.168.10.22') return route.fulfill({status:502,json:{detail:{
           code:'ippHttp',uri:'ipp://192.168.10.22:631/ipp/print',reason:'HTTP 404',elapsed_ms:52}}});
+        if (address === '192.168.10.21') return route.fulfill({json:{
+          ip:address,uri:'ipps://192.168.10.21:631/ipp/print',trust_required:'ippSelfSigned',fingerprint:'ab'.repeat(32)}});
+        if (address === 'ipps://192.168.10.21:631/ipp/print') {
+          assert.equal(req.postDataJSON().certificate_sha256,'ab'.repeat(32));
+          return route.fulfill({json:{ip,uri:address,driver:'ipp',profiles:['A4'],model:'ET-4950',
+            attributes:{'printer-state':[3],'printer-resolution-supported':['300 × 300 dpi'],
+            'media-ready':[],'media-supported':[],'document-format-supported':['image/pwg-raster']}}});
+        }
         if (address === 'laser.local') return route.fulfill({json:{
           ip:'192.168.10.17',uri:'ipp://laser.local:631/ipp/print',driver:'ipp',profiles:['Letter'],
           model:'Brother HL-L2350DW',attributes:{'printer-state':[3],
@@ -211,6 +219,24 @@ const assert = require('node:assert/strict');
     await el('destination').getByText(/Büro/).waitFor();
     await el('confirmPrint').click();
     await f.getByText(/Druck bestätigt #117/).waitFor();
+    assert.equal(jobs.length,6);
+    await el('openDiscovery').click();
+    await el('manualIpp').locator('summary').click();
+    await el('ippAddress').fill('192.168.10.21');
+    await el('inspect').click();
+    await el('trustCertificate').waitFor();
+    assert(await el('applyPrinter').isDisabled());
+    assert.match(await el('fingerprint').textContent(),/AB:AB:AB/);
+    await el('trustCertificate').click();
+    await el('applyPrinter').click();
+    assert.equal(await el('ippUri').inputValue(),'ipps://192.168.10.21:631/ipp/print');
+    await el('pinned').waitFor();
+    assert.equal(saves,previousSaves);
+    const saved = page.waitForRequest(r => r.url().endsWith('/config') && r.method()==='PUT');
+    await el('save').click();
+    assert.equal((await saved).postDataJSON().certificate_sha256,'ab'.repeat(32));
+    await el('ip').fill('192.168.10.20');
+    assert(await el('pinned').isHidden());
     assert.equal(jobs.length,6);
     await page.route('**/label-printer/config', route => route.fulfill({body:'null',contentType:'application/json'}));
     await page.goto('http://test.local/');

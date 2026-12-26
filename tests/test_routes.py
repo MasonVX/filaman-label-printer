@@ -399,3 +399,14 @@ class Routes(unittest.TestCase):
                 self.assertEqual((detail["uri"], detail["code"], detail["reason"]), (url, code, reason))
                 self.assertGreaterEqual(detail["elapsed_ms"], 0)
                 self.assertNotIn("hidden", result.text)
+
+    def test_ipps_pin_only_on_secure_driver(self):
+        pin = "de" * 32
+        cfg = self.cfg | dict(model="ipp", roll="A4", port=631, ipp_uri="ipps://printer.local:631/ipp/print",
+                              certificate_sha256=pin)
+        self.assertEqual(self.client.put("config", json=cfg).json(), cfg)
+        self.assertEqual(self.client.get("config").json(), cfg)
+        for override in [dict(ipp_uri=None), dict(ipp_uri="ipp://printer.local:631/ipp/print"),
+                         dict(model="550t", roll="99010"), dict(certificate_sha256="ab")]:
+            self.assertEqual(self.client.put("config", json=cfg | override).status_code, 422)
+        self.assertEqual(self.client.get("config").json(), cfg)

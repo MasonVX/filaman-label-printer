@@ -1,5 +1,6 @@
 """On-demand DNS-SD discovery and IPP printer inspection."""
 import asyncio
+import hashlib
 import re
 import socket
 import ssl
@@ -7,6 +8,7 @@ import struct
 from ipaddress import IPv4Address, IPv4Network
 from urllib.parse import urlsplit
 
+import aiohttp
 import httpx
 from zeroconf import IPVersion, ServiceStateChange
 from zeroconf.asyncio import AsyncServiceBrowser, AsyncZeroconf
@@ -139,7 +141,13 @@ class InvalidReply(ValueError):
     """The service responded, but did not return usable IPP attributes."""
 
 
+class CertificateChanged(ValueError):
+    """The peer no longer presents the certificate the admin approved."""
+
+
 def inspection_error(exc):
+    if isinstance(exc, CertificateChanged):
+        return "ippCertChanged", ""
     if isinstance(exc, InvalidReply):
         return "ippReply", str(exc)
     if isinstance(exc, httpx.HTTPStatusError):
@@ -158,6 +166,8 @@ def inspection_error(exc):
     seen = set()
     while cause is not None and id(cause) not in seen:
         seen.add(id(cause))
+        if isinstance(cause, ssl.SSLCertVerificationError) and getattr(cause, "verify_code", None) == 18:
+            return "ippSelfSigned", ""
         if isinstance(cause, ssl.SSLError):
             return "ippTls", ""
         if isinstance(cause, ConnectionRefusedError):
@@ -168,7 +178,50 @@ def inspection_error(exc):
     return "ippFailed", ""
 
 
-async def inspect(address, ip=None):
+def printer_client(pin, timeout):
+    if not pin:
+        return httpx.AsyncClient(trust_env=False, timeout=timeout)
+    # A separate pool for exactly one approved certificate. aiohttp checks the
+    # peer's DER fingerprint on each new connection before sending HTTP bytes.
+    connector = aiohttp.TCPConnector(ssl=aiohttp.Fingerprint(bytes.fromhex(pin)))
+    return aiohttp.ClientSession(connector=connector, timeout=aiohttp.ClientTimeout(total=timeout),
+                                 auto_decompress=False, trust_env=False)
+
+
+async def peer_digest(ip, port, host):
+    # Handshake only. This socket never carries HTTP, IPP or print data.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    _, writer = await asyncio.open_connection(ip, port, ssl=context, server_hostname=host)
+    try:
+        cert = writer.get_extra_info("ssl_object").getpeercert(binary_form=True)
+        return hashlib.sha256(cert).hexdigest()
+    finally:
+        writer.close()
+
+
+async def probe(client, scheme, host, port, path, ip, *, preview=False):
+    if scheme == "ipp":
+        try:
+            return await read_printer(client, scheme, host, port, path, ip)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 426:
+                raise
+    uri = f"ipps://{host}:{port}{path}"
+    try:
+        return await read_printer(client, "ipps", host, port, path, ip)
+    except (httpx.ConnectError, CertificateChanged) as exc:
+        code, _ = inspection_error(exc)
+        if code not in ("ippSelfSigned", "ippCertChanged"):
+            raise
+        candidate = dict(uri=uri, ip=ip, trust_required=code)
+        if preview:
+            candidate["fingerprint"] = await peer_digest(ip, port, host)
+        return candidate
+
+
+async def inspect(address, ip=None, pin=None):
     scheme, host, port, path = endpoint(address)
     if ip is None:
         addresses = await asyncio.get_running_loop().getaddrinfo(
@@ -176,8 +229,10 @@ async def inspect(address, ip=None):
         ip = next((a[4][0] for a in addresses if lan(a[4][0])), None)
     if not ip or not lan(ip):
         raise ValueError
-    async with httpx.AsyncClient(trust_env=False, timeout=4) as client:
-        return await read_printer(client, scheme, host, port, path, ip)
+    if pin and scheme != "ipps":
+        raise ValueError
+    async with printer_client(pin, 4) as client:
+        return await probe(client, scheme, host, port, path, ip, preview=True)
 
 
 async def read_printer(client, scheme, host, port, path, ip):
@@ -204,16 +259,34 @@ async def exchange(client, scheme, host, port, path, ip, payload):
     # Pin the LAN address while preserving the DNS-SD hostname for TLS and IPP.
     authority = f"{host}:{port}"
     transport = "https" if scheme == "ipps" else "http"
-    async with client.stream("POST", f"{transport}://{ip}:{port}{path}",
-                             headers={"Host": authority, "Content-Type": "application/ipp",
-                                      "Accept-Encoding": "identity"},
+    headers = {"Host": authority, "Content-Type": "application/ipp", "Accept-Encoding": "identity"}
+    url = f"{transport}://{ip}:{port}{path}"
+    if isinstance(client, aiohttp.ClientSession):
+        if scheme != "ipps":
+            raise ValueError
+        try:
+            async with client.post(url, headers=headers, data=payload, server_hostname=host,
+                                   allow_redirects=False) as response:
+                if not 200 <= response.status < 300:
+                    raise httpx.HTTPStatusError("IPPS", request=httpx.Request("POST", url),
+                                                response=httpx.Response(response.status))
+                return await read_body(response.content.iter_chunked(16384))
+        except aiohttp.ServerFingerprintMismatch as exc:
+            raise CertificateChanged from exc
+        except aiohttp.ClientError as exc:
+            raise httpx.TransportError("IPPS") from exc
+    async with client.stream("POST", url, headers=headers,
                              extensions={"sni_hostname": host}, content=payload) as response:
         response.raise_for_status()
-        data = bytearray()
-        async for chunk in response.aiter_raw():
-            data.extend(chunk)
-            if len(data) > 262144:
-                raise InvalidReply("> 256 KiB")
+        return await read_body(response.aiter_raw())
+
+
+async def read_body(chunks):
+    data = bytearray()
+    async for chunk in chunks:
+        data.extend(chunk)
+        if len(data) > 262144:
+            raise InvalidReply("> 256 KiB")
     return bytes(data)
 
 
@@ -222,9 +295,11 @@ async def find_printers(start, end):
     async def check(ip):
         try:
             result = await asyncio.wait_for(
-                read_printer(client, "ipp", ip, 631, "/ipp/print", ip), timeout=1.5)
+                probe(client, "ipp", ip, 631, "/ipp/print", ip), timeout=2.5)
         except (ValueError, OSError, httpx.HTTPError):
             return None
+        if result.get("trust_required"):
+            return result
         return dict(ip=ip, uri=result["uri"], name=result["model"], driver=result["driver"])
 
     async with httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(1.5, connect=0.8)) as client:

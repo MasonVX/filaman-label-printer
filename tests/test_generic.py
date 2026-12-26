@@ -120,3 +120,12 @@ class GenericPrinter(unittest.TestCase):
         with patch.object(generic, "remaining_timeout", side_effect=[6, 15, 0.1]):
             self.assertEqual(generic.run(self.cfg, True), dict(job=23, confirmed=False))
         self.send.assert_awaited_once()
+
+    def test_changed_certificate_blocks_print(self):
+        self.cfg.certificate_sha256 = "ab" * 32
+        self.read.side_effect = ipp.CertificateChanged()
+        with self.assertRaises(PrinterError) as err:
+            generic.run(self.cfg, True)
+        self.assertEqual(err.exception.code, "ippCertChanged")
+        self.assertFalse(err.exception.uncertain)
+        self.send.assert_not_awaited()
