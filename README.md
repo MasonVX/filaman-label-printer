@@ -1,8 +1,8 @@
 # FilaMan Label Printer
 
-Preview and print a single label from FilaMan on a **DYMO LabelWriter 550 Turbo or Brother QL-720NW**. You can print a sample or use an existing spool and one of your saved FilaMan presets. The FilaMan server sends the job directly to the printer over RAW TCP.
+Preview and print one label from FilaMan using a **generic IPP printer** or a dedicated RAW TCP driver for the **DYMO LabelWriter 550 Turbo** and **Brother QL-720NW**. Choose a sample or an existing spool and a saved FilaMan preset.
 
-**Hardware validation is still pending.** Both drivers have been tested with simulated printer responses. A successful transfer does not confirm that a label came out. Check the physical result before printing again.
+**Hardware validation is still pending.** Tests use simulated responses and a virtual CUPS IPP printer. Check the physical result before printing again.
 
 ## Requirements
 
@@ -26,9 +26,19 @@ Open **Settings → Find printers**. When the browser URL contains a private IPv
 
 Select a result to inspect its model, state, resolutions, media and document formats. Some devices omit attributes. If a device is missing, expand **Enter an address manually** and try a private IPv4 address, a resolvable hostname or a full URI such as `ipps://label.local:631/ipp/print`. IPPS requires a certificate trusted by the server.
 
-**Apply** copies a supported model and address into the form and sets the RAW port to `9100`. Verify the port, roll and status method before saving. IPP inspection does not test RAW connectivity or print a label. Other IPP printers can be inspected but cannot be used for printing. The plugin manager installs `zeroconf` for discovery.
+**Apply** fills the form without saving. The dedicated Brother and DYMO drivers take priority for recognized models and use RAW port 9100. Other printers advertising PWG Raster or PDF are candidates for the generic driver. The plugin manager installs `zeroconf` for discovery.
 
-## Print your first label
+## Generic IPP printing
+
+1. Select the printer in **Find printers** and click **Apply**. Alternatively choose **Generic (IPP)**, enter a private IPv4 address and set the port (usually 631). The optional URI defaults to `ipp://<address>:<port>/ipp/print`. For IPPS, keep the certificate hostname in the URI. The connection uses the configured IPv4 address.
+2. Check the selected size. When the printer reports loaded media, the plugin prefers a matching profile. A4 and US Letter print one 100 × 62 mm label per sheet with a 10 mm offset from the upper left. The preview shows only the label. For 4 × 6 inch, 62 × 100 mm and 29 × 90 mm stock the label rotates to fit the page.
+3. Choose **Check status** and print one sample before saving. Quick print and authorized API clients use the saved configuration.
+
+Before each job the driver checks for an idle printer accepting jobs, a matching advertised media size and a compatible document format. It uses monochrome PWG Raster (sGray 8-bit or black 1-bit, 300 or 600 dpi) or direct PDF when advertised and no compatible raster format is available. If loaded media is unavailable, check the stock manually. Printers requiring authentication or only accepting URF are unsupported.
+
+Each request submits one IPP Print-Job. The returned job ID confirms acceptance. Physical completion is unverified. A lost response after submission leaves the outcome unknown. The plugin does not retry or maintain an offline queue.
+
+## Dedicated RAW drivers
 
 1. Open **Settings** and select the DYMO LabelWriter 550 Turbo or Brother QL-720NW. Enter the printer’s IP address and RAW port. The default is `9100`. Check the port against your existing printer queue.
 2. Select the roll that matches the package number and save the settings. Verify the DYMO roll number manually. For Brother, select a status method and verify the roll type and length manually. The printer cuts each label automatically.
@@ -154,10 +164,10 @@ Run `node tests/quick-frame.cjs` to exercise spool search, preview and printing 
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.6.1.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.7.0.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.6.1`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.7.0`. The release job publishes the tested ZIP and checksum.
 
 ## References
 

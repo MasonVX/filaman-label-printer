@@ -18,7 +18,7 @@ from pydantic import UUID4, BaseModel, ConfigDict, Field, field_validator, model
 
 from app.api.deps import RequirePermission, DBSession
 from app.core.config import DATA_DIR
-from . import access, brother, common, dymo, ipp, store
+from . import access, brother, common, dymo, generic, ipp, store
 from .common import PrinterError, dots
 
 router = APIRouter(prefix="/label-printer")
@@ -26,7 +26,7 @@ admin = APIRouter(dependencies=[RequirePermission("admin:plugins_manage")])
 STATE = DATA_DIR / "plugin_state" / "label_printer.json"
 
 
-DRIVERS = {"550t": dymo, "ql720nw": brother}
+DRIVERS = {"550t": dymo, "ql720nw": brother, "ipp": generic}
 BY_ROLL = {roll: driver for driver in DRIVERS.values() for roll in driver.ROLLS}
 Roll = Literal[*BY_ROLL]
 
@@ -37,11 +37,17 @@ class Settings(BaseModel):
     ip: IPv4Address
     port: int = Field(strict=True, ge=1, le=65535)
     roll: Roll
+    ipp_uri: str | None = Field(None, max_length=1024)
     snmp: bool = Field(False, strict=True)
     raw_only: bool = Field(False, strict=True)
 
     @model_validator(mode="after")
     def check_roll(self):
+        if self.ipp_uri is not None:
+            _, host, port, _ = ipp.endpoint(self.ipp_uri)
+            if self.model != "ipp" or port != self.port or (
+                    host.replace(".", "").isdigit() and host != str(self.ip)):
+                raise ValueError("Check the IPP address and port.")
         if self.snmp and (self.model != "ql720nw" or self.raw_only):
             raise ValueError("SNMP requires Brother with send-only mode disabled.")
         if self.raw_only and self.model != "ql720nw":
@@ -93,12 +99,16 @@ async def search_range(target: IppRange):
 async def inspect_printer(target: IppTarget):
     try:
         ip = str(target.ip) if target.ip else None
-        return await asyncio.wait_for(ipp.inspect(target.address, ip), timeout=6)
+        result = await asyncio.wait_for(ipp.inspect(target.address, ip), timeout=6)
+        attrs = result["attributes"]
+        names = attrs["media-ready"] or attrs["media-supported"]
+        result["profiles"] = [roll for roll in generic.ROLLS if generic.media_name(roll, names)]
+        return result
     except (ValueError, OSError, httpx.HTTPError):
         raise HTTPException(502, detail={"code": "ippFailed"}) from None
 
 
-@admin.get("/config")
+@admin.get("/config", response_model=Settings | None, response_model_exclude_none=True)
 def config():
     try:
         return Settings.model_validate_json(STATE.read_bytes())
@@ -106,7 +116,7 @@ def config():
         return None
 
 
-@admin.put("/config")
+@admin.put("/config", response_model=Settings, response_model_exclude_none=True)
 def save(settings: Settings):
     STATE.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
     with NamedTemporaryFile(dir=STATE.parent, delete=False) as tmp:
@@ -244,7 +254,7 @@ async def capabilities(db: DBSession, response: Response, principal=Depends(clie
     _, grant = await access.authorize(STATE, db, principal)
     available = await access.allowed(db, grant)
     settings = config()
-    names = {"550t": "DYMO LabelWriter 550 Turbo", "ql720nw": "Brother QL-720NW"}
+    names = {"550t": "DYMO LabelWriter 550 Turbo", "ql720nw": "Brother QL-720NW", "ipp": "IPP"}
     return dict(api_version=1, configured=settings is not None,
                 printer_name=names[settings.model] if settings else None,
                 templates=access.options(available),
@@ -254,6 +264,8 @@ async def capabilities(db: DBSession, response: Response, principal=Depends(clie
 def problem(info):
     if info.get("mismatch") or info.get("media") == "mismatch":
         return "roll_mismatch"
+    if info.get("ipp") and info.get("state") == 4:
+        return "printer_busy"
     if (info.get("job") or ("head" in info and info.get("state") in (1, 4, 5))
             or ("flags" in info and info.get("state") in (4, 5)) or info.get("phase")):
         return "printer_busy"
@@ -264,6 +276,8 @@ def failure(detail):
     code = detail["code"]
     if code in ("timeout", "disconnected") and (detail.get("diagnostics") or {}).get("stage") == "connect":
         return "printer_offline"
+    if code == "ippMediaMismatch":
+        return "roll_mismatch"
     if code in ("printer_busy", "roll_mismatch", "timeout"):
         return code
     if code == "locked":

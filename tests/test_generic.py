@@ -1,0 +1,84 @@
+import struct
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import httpx
+
+from label_printer import generic, ipp
+from label_printer.common import PrinterError
+
+
+class GenericPrinter(unittest.TestCase):
+    def setUp(self):
+        self.cfg = SimpleNamespace(ip="10.0.0.9", ipp_uri="ipps://printer.local:8631/queue",
+                                   port=8631, roll="A4")
+        self.attrs = {name: [] for name in ipp.ATTRIBUTES}
+        self.attrs.update({"media-supported": ["iso_a4_210x297mm", "na_letter_8.5x11in"],
+                           "media-ready": ["iso_a4_210x297mm"], "printer-state": [3],
+                           "printer-is-accepting-jobs": [True], "operations-supported": [2, 11],
+                           "document-format-supported": [generic.PWG]})
+        reply = dict(uri=self.cfg.ipp_uri, attributes=self.attrs, model="Test")
+        read = patch.object(ipp, "read_printer", return_value=reply)
+        self.read = read.start()
+        self.addCleanup(read.stop)
+        packet = bytes.fromhex("010100000000000102") + ipp.field(0x21, b"job-id", bytes.fromhex("00000017")) + b"\x03"
+        send = patch.object(ipp, "exchange", return_value=packet)
+        self.send = send.start()
+        self.addCleanup(send.stop)
+
+    def test_pwg_preflight_and_one_job(self):
+        self.assertTrue(generic.run(self.cfg)["ready"])
+        self.send.assert_not_awaited()
+        self.assertEqual(generic.run(self.cfg, True), dict(job=23, confirmed=False))
+        self.send.assert_awaited_once()
+        args = self.send.await_args.args
+        self.assertEqual(args[1:-1], ("ipps", "printer.local", 8631, "/queue", "10.0.0.9"))
+        request, header = args[-1].split(b"RaS2", 1)
+        self.assertIn(b"iso_a4_210x297mm", request)
+        self.assertEqual(request[:8], bytes.fromhex("0101000200000001"))
+        self.assertEqual(struct.unpack_from(">II", header, 372), (2480, 3508))
+        self.assertEqual(struct.unpack_from(">I", header, 400), (18,))
+
+    def test_pdf_and_rotated_label(self):
+        self.cfg.roll = "62x100"
+        self.attrs.update({"document-format-supported": [generic.PDF],
+                           "media-ready": ["roll_62x100mm"], "media-supported": []})
+        generic.run(self.cfg, True, generic.sample(self.cfg.roll))
+        self.assertIn(b"\x03%PDF-", self.send.await_args.args[-1])
+
+    def test_decline_before_sending(self):
+        for key, value, code in [
+            ("media-ready", ["na_letter_8.5x11in"], "ippMediaMismatch"),
+            ("printer-is-accepting-jobs", [False], "not_ready"),
+            ("printer-state", [4], "not_ready"),
+            ("operations-supported", [11], "ippFormat"),
+            ("document-format-supported", ["image/urf"], "ippFormat"),
+            ("pwg-raster-document-type-supported", ["srgb_8"], "ippFormat")]:
+            with self.subTest(key=key), patch.dict(self.attrs, {key:value}):
+                with self.assertRaises(PrinterError) as err:
+                    generic.run(self.cfg, True)
+                self.assertEqual(err.exception.code, code)
+        self.send.assert_not_awaited()
+
+    def test_response_lost_never_retry(self):
+        self.send.side_effect = httpx.ReadTimeout("timeout")
+        with self.assertRaises(PrinterError) as err:
+            generic.run(self.cfg, True)
+        self.assertTrue(err.exception.uncertain)
+        self.send.assert_awaited_once()
+
+    def test_rejection(self):
+        self.send.return_value = bytes.fromhex("0101040b0000000103")
+        with self.assertRaises(PrinterError) as err:
+            generic.run(self.cfg, True)
+        self.assertFalse(err.exception.uncertain)
+        self.assertEqual(err.exception.code, "ippRejected")
+
+    def test_black_raster_resolution(self):
+        self.attrs.update({"pwg-raster-document-type-supported":["black_1"],
+                           "pwg-raster-document-resolution-supported":["600 × 600 dpi"]})
+        fmt = generic.choose_format(self.attrs)
+        self.assertEqual(fmt, (generic.PWG, 600, "black_1"))
+        doc = generic.document(generic.sample("4x6"), "4x6", "na_index-4x6_4x6in", *fmt)
+        self.assertEqual(struct.unpack_from(">II", doc, 376), (2400, 3600))

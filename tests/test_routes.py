@@ -358,3 +358,12 @@ class Routes(unittest.TestCase):
             self.client.headers["scopes"] = "spools:read"
             self.assertEqual(search().status_code, 403)
             self.assertEqual(find.await_count, 2)
+
+    def test_ipp_settings(self):
+        cfg = dict(self.cfg, model="ipp", roll="A4", port=631, ipp_uri="ipp://label.local:631/ipp/print")
+        self.assertEqual(self.client.put("config", json=cfg).json(), cfg)
+        self.assertEqual(self.client.get("config").json(), cfg)
+        self.assertEqual(self.client.get("preview/A4").status_code, 200)
+        for override in [dict(roll="99010"), dict(ipp_uri="http://label.local"),
+                         dict(port=9100), dict(snmp=True), dict(ipp_uri="ipp://127.0.0.1")]:
+            self.assertEqual(self.client.put("config", json=cfg | override).status_code, 422)

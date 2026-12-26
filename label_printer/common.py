@@ -8,6 +8,9 @@ from contextvars import ContextVar
 from PIL import Image, ImageDraw, ImageFont
 
 ERRORS = {
+    "ippMediaMismatch": "The selected size is not reported as supported or loaded.",
+    "ippFormat": "No compatible IPP print format or resolution.",
+    "ippRejected": "The printer rejected the IPP job.",
     "snmp_invalid": "Invalid SNMP response.",
     "snmp_objects": "The printer did not provide all required SNMP objects.",
     "snmp_unavailable": "No SNMP reply. Check UDP 161 and read access from the FilaMan server.",

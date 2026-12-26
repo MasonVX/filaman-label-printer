@@ -145,10 +145,15 @@ output:empty { margin:0 }
 <main>
 <fieldset id="setup" disabled>
   <div class="row"><h2 data-t="printer"></h2><button id="openDiscovery" data-t="findPrinter" aria-haspopup="dialog"></button></div>
-  <label><span data-t="model"></span><select id="model"><option value="550t">DYMO LabelWriter 550 Turbo</option><option value="ql720nw">Brother QL-720NW</option></select></label>
+  <label><span data-t="model"></span><select id="model"><option value="550t">DYMO LabelWriter 550 Turbo</option><option value="ql720nw">Brother QL-720NW</option><option value="ipp" data-t="genericIpp"></option></select></label>
   <div class="split">
     <label><span data-t="ip"></span><input id="ip" required maxlength="15" placeholder="192.168.1.50" inputmode="decimal" autocomplete="off"></label>
     <label>Port<input type="number" id="port" required min="1" max="65535" value="9100"></label>
+  </div>
+  <div id="ippOptions" hidden>
+    <label>IPP URI<input id="ippUri" maxlength="1024" placeholder="ipp://192.168.1.50:631/ipp/print" autocomplete="off"></label>
+    <p class="hint" data-t="ippUriHint"></p>
+    <p class="hint" data-t="sheetHint"></p>
   </div>
   <label><span data-t="roll"></span>
     <select id="roll"></select>
@@ -285,11 +290,19 @@ const strings = {
     "plugins": "Manage plugins",
     "intro": "Check the connection or print a single label over your local network.",
     "printer": "Network printer",
-    "model": "Model",
+    "model": "Printer driver",
     "ip": "Private IPv4 address",
     "roll": "Loaded roll",
     "rollHint": "Check the number against the loaded roll. Printing uses the settings shown, even before saving.",
     "findPrinter": "Find printers",
+    "ippMediaMismatch": "The selected size is not reported as supported or loaded.",
+    "genericIpp": "Generic (IPP)",
+    "ippFormat": "No compatible IPP print format or resolution.",
+    "ippRejected": "The printer rejected the IPP job.",
+    "ippUriHint": "Optional. Leave blank for IPP at /ipp/print. The IP address and port above must match the printer.",
+    "sheetHint": "A4 and Letter print one 100 × 62 mm label per sheet, 10 mm from the top left. The preview shows the label only.",
+    "ippGenericMatch": "Generic IPP available. Check media and status before printing.",
+    "ippStock": "Paper or label size",
     "rangeFrom": "From IP",
     "rangeTo": "To IP",
     "rangeHint": "Bonjour and up to 256 private IPv4 addresses. Leave both fields empty for Bonjour only.",
@@ -458,11 +471,19 @@ const strings = {
     "plugins": "Plugins verwalten",
     "intro": "Prüfe die Verbindung oder drucke ein einzelnes Etikett über das lokale Netzwerk.",
     "printer": "Netzwerkdrucker",
-    "model": "Modell",
+    "model": "Druckertreiber",
     "ip": "Private IPv4-Adresse",
     "roll": "Eingelegte Rolle",
     "rollHint": "Vergleiche die Nummer mit der eingelegten Rolle. Der Druck verwendet die sichtbaren Einstellungen, auch vor dem Speichern.",
     "findPrinter": "Drucker suchen",
+    "ippMediaMismatch": "Der Drucker meldet das gewählte Format nicht als unterstützt oder eingelegt.",
+    "genericIpp": "Generisch (IPP)",
+    "ippFormat": "Kein kompatibles IPP-Druckformat oder keine passende Auflösung.",
+    "ippRejected": "Der Drucker hat den IPP-Auftrag abgelehnt.",
+    "ippUriHint": "Optional. Leer lassen für IPP über /ipp/print. IP-Adresse und Port oben müssen zum Drucker passen.",
+    "sheetHint": "A4 und Letter drucken ein Etikett (100 × 62 mm) pro Blatt, 10 mm vom oberen und linken Rand. Die Vorschau zeigt nur das Etikett.",
+    "ippGenericMatch": "Generischer IPP-Druck verfügbar. Vor dem Drucken Papierformat und Status prüfen.",
+    "ippStock": "Papier- oder Etikettenformat",
     "rangeFrom": "Von IP",
     "rangeTo": "Bis IP",
     "rangeHint": "Bonjour und bis zu 256 private IPv4-Adressen. Für reine Bonjour-Suche beide Felder leeren.",
@@ -611,6 +632,7 @@ const strings = {
 let lang = 'en';
 const t = key => strings[lang]?.[key] ?? strings.en[key] ?? key;
 const profiles = {
+  ipp: {A4:'210 × 297', Letter:'215.9 × 279.4', '4x6':'101.6 × 152.4', '62x100':'62 × 100', '29x90':'29 × 90'},
   '550t': {'99010':'28 × 89', '99012':'36 × 89', '99014':'54 × 101'},
   ql720nw: {'DK-11201':'29 × 90', 'DK-11208':'38 × 90', 'DK-11202':'62 × 100', 'DK-22205':'62 × 100'}
 };
@@ -620,6 +642,8 @@ function updateRolls() {
   $('roll').replaceChildren(...options);
 }
 function statusText(s) {
+  if (s.ipp) return [s.model, {3:t('state3'),4:t('state4'),5:t('ippStopped')}[s.state],
+    s.format, s.dpi+' dpi', s.media, ...s.reasons.filter(r => r!=='none')].filter(Boolean).join(' · ');
   if (s.flags !== undefined) {
     return [s.model, t('state'+s.state), t('errors')+' '+s.flags, s.stock,
             s.media === 'mismatch' && t('media_mismatch'),
@@ -676,14 +700,19 @@ translate(localStorage.getItem('lang'));
 const base = '/api/v1/label-printer';
 function updateMode() {
   const brother = $('model').value === 'ql720nw';
+  const generic = $('model').value === 'ipp';
+  $('ippOptions').hidden = !generic;
+  document.querySelector('[data-t="roll"]').textContent = t(generic ? 'ippStock' : 'roll');
+  document.querySelector('[data-t="rollHint"]').hidden = generic;
   $('brotherOptions').hidden = !brother;
-  document.querySelector('[data-t="dymoHint"]').hidden = brother;
+  document.querySelector('[data-t="dymoHint"]').hidden = brother || generic;
   const method = $('method').value;
   document.querySelector('[data-t="snmpHint"]').hidden = method !== 'snmp';
   document.querySelector('[data-t="rawWarning"]').hidden = method !== 'raw';
   $('status').textContent = t(($('model').value === 'ql720nw' && $('method').value === 'raw') ? 'tcpCheck' : 'status');
 }
 const settings = () => ({
+  ...($('model').value === 'ipp' && $('ippUri').value.trim() ? {ipp_uri:$('ippUri').value.trim()} : {}),
   snmp: $('model').value === 'ql720nw' && $('method').value === 'snmp',
   raw_only: ($('model').value === 'ql720nw' && $('method').value === 'raw'),
   model: $('model').value, ip: $('ip').value.trim(), port: Number($('port').value), roll: $('roll').value
@@ -712,7 +741,8 @@ function clearPreview() {
   previewKey = previewId = null;
   show('result','');
   diagnostics('result');
-  $('stock').textContent = $('roll').value + ' · 300 DPI';
+  const sheet = $('model').value === 'ipp' && ['A4','Letter'].includes($('roll').value);
+  $('stock').textContent = $('roll').value + (sheet ? ' · 100 × 62 mm' : ' · 300 DPI');
 }
 async function request(path, method='GET', png=false, verifiedId=null, body=undefined, signal=undefined) {
   const options = {method, signal, credentials:'same-origin', cache:'no-store', redirect:'error'};
@@ -858,7 +888,7 @@ async function inspectPrinter(address, ip, entry) {
     for (const [key,label] of [['media-ready','ippReady'],['media-supported','ippMedia'],['document-format-supported','ippFormats']]) {
       if (attrs[key].length) lines.push(t(label)+' · '+attrs[key].join(', '));
     }
-    show('ippInfo', [t(result.driver ? 'ippMatch' : 'ippUnknown'),...lines].filter(Boolean).join('\n'));
+    show('ippInfo', [t(result.driver === 'ipp' ? 'ippGenericMatch' : result.driver ? 'ippMatch' : 'ippUnknown'),...lines].filter(Boolean).join('\n'));
     selectedPrinter = result;
     $('applyPrinter').disabled = !result.driver;
   } catch (error) {
@@ -929,9 +959,19 @@ $('applyPrinter').onclick = () => {
   const changed = $('model').value !== selectedPrinter.driver;
   $('model').value = selectedPrinter.driver;
   $('ip').value = selectedPrinter.ip;
-  $('port').value = 9100;
+  const generic = selectedPrinter.driver === 'ipp';
+  $('ippUri').value = generic ? selectedPrinter.uri : '';
+  $('port').value = generic ? (new URL(selectedPrinter.uri).port || 631) : 9100;
+  let input = changed ? 'model' : 'ip';
+  if (generic) {
+    const current = $('roll').value;
+    updateRolls();
+    const available = selectedPrinter.profiles || [];
+    if (available.length) $('roll').value = available.includes(current) ? current : available[0];
+    input = 'roll';
+  }
   $('ippTools').close();
-  $(changed ? 'model' : 'ip').dispatchEvent(new Event('input',{bubbles:true}));
+  $(input).dispatchEvent(new Event('input',{bubbles:true}));
 };
 $('setup').oninput = event => {
   closeConfirmation();
@@ -939,7 +979,14 @@ $('setup').oninput = event => {
   diagnostics('result');
   show('result','');
   show('connection', t('dirty'));
-  if (event.target === $('model')) { $('method').value = 'snmp'; updateRolls(); }
+  if (event.target === $('model')) {
+    if (event.isTrusted) {
+      $('port').value = $('model').value === 'ipp' ? 631 : 9100;
+      $('ippUri').value = '';
+    }
+    $('method').value = 'snmp';
+    updateRolls();
+  }
   updateMode();
   if (spoolMode) clearPreview();
   else if (event.target === $('roll') || event.target === $('model')) loadPreview();
@@ -1162,6 +1209,7 @@ async function init() {
     if (cfg) for (const id of ['model','ip','port']) $(id).value = cfg[id];
     updateRolls();
     if (cfg) $('roll').value = cfg.roll;
+    $('ippUri').value = cfg?.ipp_uri || '';
     $('method').value = cfg?.raw_only ? 'raw' : cfg?.model === 'ql720nw' && !cfg.snmp ? 'raster' : 'snmp';
     updateMode();
     try {

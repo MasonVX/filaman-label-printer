@@ -43,7 +43,7 @@ class IppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(attrs["media-ready"], ["roll_62x100mm"])
 
     async def test_manual_lookup(self):
-        for model, driver in [(b"DYMO LabelWriter 550 Turbo", "550t"), (b"Brother QL-820NWB", None)]:
+        for model, driver in [(b"DYMO LabelWriter 550 Turbo", "550t"), (b"Brother QL-820NWB", "ipp")]:
             def answer(request):
                 self.assertEqual(str(request.url), "http://10.1.1.1:631/ipp/print")
                 return httpx.Response(200, stream=httpx.ByteStream(response(model)))
@@ -100,4 +100,4 @@ class IppTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(httpx, "AsyncClient", return_value=client):
             self.assertEqual(await ipp.find_printers(0x0a000001, 0x0a000004), [
                 dict(name="Brother HL-L2350DW series", ip="10.0.0.3",
-                     uri="ipp://10.0.0.3:631/ipp/print", driver=None)])
+                     uri="ipp://10.0.0.3:631/ipp/print", driver="ipp")])

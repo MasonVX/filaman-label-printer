@@ -48,6 +48,11 @@ const assert = require('node:assert/strict');
         {name:'QL <one>',ip:'192.168.10.11',uri:'ipp://label.local:631/ipp/print'}]});
       if (path.endsWith('/ipp/inspect')) {
         const {address,ip} = req.postDataJSON();
+        if (address === 'laser.local') return route.fulfill({json:{
+          ip:'192.168.10.17',uri:'ipp://laser.local:631/ipp/print',driver:'ipp',profiles:['Letter'],
+          model:'Brother HL-L2350DW',attributes:{'printer-state':[3],
+          'printer-resolution-supported':['300 × 300 dpi'],'media-ready':['na_letter_8.5x11in'],
+          'media-supported':[],'document-format-supported':['image/pwg-raster']}}});
         return route.fulfill({json:{ip,uri:address,driver:ip ? 'ql720nw' : null,
           model:ip ? 'Brother QL-720NW' : 'Other',attributes:{
             'printer-state':[5],'printer-resolution-supported':['300 × 300 dpi'],
@@ -62,6 +67,11 @@ const assert = require('node:assert/strict');
         state:0, head:0, media:'ready', ready:true, sku:'99010', remaining:137}});
       if (path.endsWith('/print')) {
         jobs.push([path, req.postDataJSON().snmp, req.headers()['x-preview-id']]);
+        if (req.postDataJSON().model === 'ipp') {
+          assert.deepEqual(req.postDataJSON(), {ip:'192.168.10.17',model:'ipp',port:631,roll:'Letter',
+            ipp_uri:'ipp://laser.local:631/ipp/print',snmp:false,raw_only:false});
+          return route.fulfill({json:{job:117,confirmed:false}});
+        }
         if (req.postDataJSON().model === '550t') return route.fulfill({json:{job:112}});
         if (blocked) return route.fulfill({status:502,json:{detail:{code:'roll_mismatch',diagnostics:{
           stage:'snmp_status',target:'192.168.10.8:161 UDP',steps:[],received:100,stage_ms:8,elapsed_ms:8,print_started:false}}}});
@@ -170,6 +180,20 @@ const assert = require('node:assert/strict');
     assert.equal(await el('port').inputValue(), '9100');
     assert.equal(saves,previousSaves);
     assert.equal(jobs.length,5);
+    await el('openDiscovery').click();
+    await el('manualIpp').locator('summary').click();
+    await el('ippAddress').fill('laser.local');
+    await el('inspect').click();
+    await el('applyPrinter').click();
+    assert.equal(await el('model').inputValue(),'ipp');
+    assert.equal(await el('roll').inputValue(),'Letter');
+    assert.equal(await el('port').inputValue(),'631');
+    assert(await el('brotherOptions').isHidden());
+    await el('sample').click();
+    await el('print').click();
+    await el('confirmPrint').click();
+    await f.getByText(/#117/).waitFor();
+    assert.equal(jobs.length,6);
     await page.goto('http://test.local/');
     await el('openSettings').click();
     await el('openDiscovery').click();
