@@ -2,6 +2,7 @@
 import asyncio
 import re
 import socket
+import ssl
 import struct
 from ipaddress import IPv4Address, IPv4Network
 from urllib.parse import urlsplit
@@ -134,6 +135,39 @@ def parse(data, job=False):
     raise ValueError
 
 
+class InvalidReply(ValueError):
+    """The service responded, but did not return usable IPP attributes."""
+
+
+def inspection_error(exc):
+    if isinstance(exc, InvalidReply):
+        return "ippReply", str(exc)
+    if isinstance(exc, httpx.HTTPStatusError):
+        return "ippHttp", f"HTTP {exc.response.status_code}"
+    if isinstance(exc, socket.gaierror):
+        return "ippDns", ""
+    if isinstance(exc, httpx.ConnectTimeout):
+        return "ippConnectTimeout", ""
+    if isinstance(exc, httpx.ReadTimeout):
+        return "ippReadTimeout", ""
+    if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+        return "timeout", ""
+    if isinstance(exc, ValueError):
+        return "ippAddressError", ""
+    cause = exc
+    seen = set()
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        if isinstance(cause, ssl.SSLError):
+            return "ippTls", ""
+        if isinstance(cause, ConnectionRefusedError):
+            return "ippRefused", ""
+        cause = cause.__cause__ or cause.__context__
+    if isinstance(exc, httpx.ConnectError):
+        return "ippConnect", ""
+    return "ippFailed", ""
+
+
 async def inspect(address, ip=None):
     scheme, host, port, path = endpoint(address)
     if ip is None:
@@ -149,7 +183,12 @@ async def inspect(address, ip=None):
 async def read_printer(client, scheme, host, port, path, ip):
     uri = f"{scheme}://{host}:{port}{path}"
     data = await exchange(client, scheme, host, port, path, ip, query(uri))
-    attrs = parse(data)
+    try:
+        attrs = parse(data)
+    except ValueError:
+        if len(data) >= 8 and data[0] in (1, 2) and data[2] and data[4:8] == b"\0\0\0\1":
+            raise InvalidReply(f"IPP 0x{data[2:4].hex()}") from None
+        raise InvalidReply(f"{len(data)} B") from None
     model = (attrs["printer-make-and-model"] or [""])[0]
     driver = None
     if re.search(r"\bBrother\s+QL-720NW\b", model, re.I):
@@ -174,7 +213,7 @@ async def exchange(client, scheme, host, port, path, ip, payload):
         async for chunk in response.aiter_raw():
             data.extend(chunk)
             if len(data) > 262144:
-                raise ValueError
+                raise InvalidReply("> 256 KiB")
     return bytes(data)
 
 

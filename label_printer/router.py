@@ -103,15 +103,21 @@ async def search_range(target: IppRange):
 
 @admin.post("/ipp/inspect")
 async def inspect_printer(target: IppTarget):
+    started = time.monotonic()
+    uri = None
     try:
+        scheme, host, port, path = ipp.endpoint(target.address)
+        uri = f"{scheme}://{host}:{port}{path}"
         ip = str(target.ip) if target.ip else None
         result = await asyncio.wait_for(ipp.inspect(target.address, ip), timeout=6)
         attrs = result["attributes"]
         names = attrs["media-ready"] or attrs["media-supported"]
         result["profiles"] = [roll for roll in generic.ROLLS if generic.media_name(roll, names)]
         return result
-    except (ValueError, OSError, httpx.HTTPError):
-        raise HTTPException(502, detail={"code": "ippFailed"}) from None
+    except (ValueError, OSError, httpx.HTTPError) as exc:
+        code, reason = ipp.inspection_error(exc)
+        raise HTTPException(502, detail=dict(code=code, uri=uri, reason=reason,
+                                            elapsed_ms=round((time.monotonic()-started)*1000))) from None
 
 
 @admin.get("/config", response_model=Settings | None, response_model_exclude_none=True)

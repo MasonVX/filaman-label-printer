@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "label-printer"
-version = "0.7.1"
+version = "0.7.2"
 description = "FilaMan label printing via IPP, DYMO LabelWriter 550 Turbo or Brother QL-720NW"
 readme = "README.md"
 license = {file = "LICENSE"}

@@ -48,6 +48,8 @@ const assert = require('node:assert/strict');
         {name:'QL <one>',ip:'192.168.10.11',uri:'ipp://label.local:631/ipp/print'}]});
       if (path.endsWith('/ipp/inspect')) {
         const {address,ip} = req.postDataJSON();
+        if (address === '192.168.10.22') return route.fulfill({status:502,json:{detail:{
+          code:'ippHttp',uri:'ipp://192.168.10.22:631/ipp/print',reason:'HTTP 404',elapsed_ms:52}}});
         if (address === 'laser.local') return route.fulfill({json:{
           ip:'192.168.10.17',uri:'ipp://laser.local:631/ipp/print',driver:'ipp',profiles:['Letter'],
           model:'Brother HL-L2350DW',attributes:{'printer-state':[3],
@@ -170,6 +172,11 @@ const assert = require('node:assert/strict');
     await el('cancelDiscovery').click();
     await el('openDiscovery').click();
     await el('manualIpp').locator('summary').click();
+    await el('ippAddress').fill('192.168.10.22');
+    await el('inspect').click();
+    await el('ippInfo').getByText(/HTTP 404/).waitFor();
+    assert.match(await el('ippInfo').textContent(), /192\.168\.10\.22:631\/ipp\/print · HTTP 404 · 52 ms/);
+    assert(await el('applyPrinter').isDisabled());
     await el('ippAddress').fill('other.local');
     await el('inspect').click();
     await el('ippInfo').getByText(/Kein passender/).waitFor();

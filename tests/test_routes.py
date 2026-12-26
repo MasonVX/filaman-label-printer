@@ -377,3 +377,25 @@ class Routes(unittest.TestCase):
         self.assertEqual(self.client.put("config", json=named | dict(printer_name=" ")).json(), self.cfg)
         self.assertEqual(self.client.get("capabilities").json()["printer_name"], "DYMO LabelWriter 550 Turbo")
         self.assertEqual(self.client.put("config", json=named | dict(printer_name="x"*81)).status_code, 422)
+
+    def test_ipp_inspection_diagnostics(self):
+        import httpx
+        import ssl
+        url = "ipp://192.168.10.22:631/ipp/print"
+        request = httpx.Request("POST", "http://192.168.10.22:631/ipp/print")
+        status = httpx.HTTPStatusError("hidden", request=request, response=httpx.Response(404))
+        tls = httpx.ConnectError("hidden")
+        tls.__cause__ = ssl.SSLCertVerificationError("hidden")
+        for exc, code, reason in [
+            (status, "ippHttp", "HTTP 404"), (tls, "ippTls", ""),
+            (httpx.ConnectTimeout("hidden"), "ippConnectTimeout", ""),
+            (httpx.ReadTimeout("hidden"), "ippReadTimeout", ""),
+            (ConnectionRefusedError("hidden"), "ippRefused", ""),
+            (self.api.ipp.InvalidReply("IPP 0x0400"), "ippReply", "IPP 0x0400")]:
+            with patch.object(self.api.ipp, "inspect", side_effect=exc):
+                result = self.client.post("ipp/inspect", json={"address":"192.168.10.22"})
+                self.assertEqual(result.status_code, 502)
+                detail = result.json()["detail"]
+                self.assertEqual((detail["uri"], detail["code"], detail["reason"]), (url, code, reason))
+                self.assertGreaterEqual(detail["elapsed_ms"], 0)
+                self.assertNotIn("hidden", result.text)

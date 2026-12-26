@@ -332,7 +332,16 @@ const strings = {
     "ippAddress": "IP address, hostname or IPP(S) URI",
     "inspect": "Check printer",
     "choosePrinter": "Select a printer to check its capabilities.",
-    "ippFailed": "IPP query failed. Check the private address, port, path and TLS certificate.",
+    "ippAddressError": "Enter a private IPv4 address, resolvable local hostname or valid IPP(S) URI.",
+    "ippDns": "FilaMan could not resolve the hostname. Try the printer IP address.",
+    "ippRefused": "Connection refused. Check that IPP is enabled on this port.",
+    "ippConnect": "Could not connect to the printer. Check the address and port.",
+    "ippConnectTimeout": "Connection timed out. Check reachability from the FilaMan server.",
+    "ippReadTimeout": "Connected, but the printer did not reply in time.",
+    "ippTls": "TLS negotiation failed. Check the hostname and certificate.",
+    "ippHttp": "HTTP request rejected or redirected. Check the IPP address and access settings.",
+    "ippReply": "The response did not contain usable IPP printer attributes.",
+    "ippFailed": "IPP communication failed.",
     "ippMatch": "Model supported. Apply sets RAW port 9100. Check the port and roll before saving.",
     "ippUnknown": "No matching print driver in this plugin.",
     "ippFormats": "Formats",
@@ -518,7 +527,16 @@ const strings = {
     "ippAddress": "IP-Adresse, Hostname oder IPP(S)-URI",
     "inspect": "Drucker prüfen",
     "choosePrinter": "Drucker auswählen, um seine Funktionen zu prüfen.",
-    "ippFailed": "IPP-Abfrage fehlgeschlagen. Private Adresse, Port, Pfad und TLS-Zertifikat prüfen.",
+    "ippAddressError": "Private IPv4-Adresse, auflösbaren lokalen Hostnamen oder gültige IPP(S)-URI eingeben.",
+    "ippDns": "FilaMan konnte den Hostnamen nicht auflösen. Drucker-IP versuchen.",
+    "ippRefused": "Verbindung abgelehnt. Prüfen, ob IPP auf diesem Port aktiv ist.",
+    "ippConnect": "Verbindungsaufbau fehlgeschlagen. Adresse und Port prüfen.",
+    "ippConnectTimeout": "Zeitüberschreitung beim Verbindungsaufbau. Erreichbarkeit vom FilaMan-Server prüfen.",
+    "ippReadTimeout": "Verbindung hergestellt. Der Drucker hat nicht rechtzeitig geantwortet.",
+    "ippTls": "TLS-Verbindung fehlgeschlagen. Hostname und Zertifikat prüfen.",
+    "ippHttp": "HTTP-Anfrage abgelehnt oder umgeleitet. IPP-Adresse und Zugriffsrechte prüfen.",
+    "ippReply": "Die Antwort enthielt keine verwertbaren IPP-Druckereigenschaften.",
+    "ippFailed": "IPP-Kommunikation fehlgeschlagen.",
     "ippMatch": "Modell unterstützt. Übernehmen setzt den RAW-Port auf 9100. Vor dem Speichern Port und Rolle prüfen.",
     "ippUnknown": "Kein passender Druckertreiber im Plugin.",
     "ippFormats": "Formate",
@@ -913,7 +931,10 @@ async function inspectPrinter(address, ip, entry) {
     selectedPrinter = result;
     $('applyPrinter').disabled = !result.driver;
   } catch (error) {
-    if (!signal.aborted) show('ippInfo',errorText(error),true);
+    if (signal.aborted) return;
+    const d = error.detail;
+    const trace = [d?.uri, d?.reason, d?.elapsed_ms != null && d.elapsed_ms+' ms'].filter(Boolean);
+    show('ippInfo',[errorText(error),trace.join(' · ')].filter(Boolean).join('\n'),true);
   }
   if (!signal.aborted) $('ippInfo').scrollIntoView({block:'nearest'});
 }
