@@ -22,6 +22,12 @@ In **Settings**, enter an optional printer name (up to 80 characters). Quick pri
 
 When no client grants exist, a notice below the page title links to **Client printing access**. Direct printing in the plugin remains available to authorized administrators.
 
+## Saving printer settings
+
+**Apply** in the search dialog fills the form. A fixed bar stays visible while printer settings differ from the last saved configuration. Choose **Save** to use the new settings for Quick print and clients, or **Discard** to restore the previous settings, including certificate trust. A status check or test print does not save changes.
+
+When switching to Quick print or following a regular FilaMan link, choose **Save**, **Discard** or **Cancel**. Failed saves keep you on the form. Reloading or closing the tab may show a browser warning. Browser history and navigation controlled by the host application can bypass this prompt. Client grants are managed separately.
+
 ## Find a printer via IPP
 
 Open **Settings → Find printers**. New configurations default to **Generic (IPP/IPPS)** on port 631. The dedicated DYMO driver hides IPP discovery. Enter the DYMO address manually or switch to **Generic (IPP/IPPS)** to search for another printer. When the browser URL contains a private IPv4 address, the dialog suggests addresses 1 to 254 in the same /24. Check the range before starting. This is a suggestion based on the URL, not a detected network mask. For hostnames and public URLs both fields start empty.
@@ -178,10 +184,10 @@ Run `node tests/quick-frame.cjs` to exercise spool search, preview and printing 
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.8.0.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.8.1.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.8.0`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.8.1`. The release job publishes the tested ZIP and checksum.
 
 ## References
 

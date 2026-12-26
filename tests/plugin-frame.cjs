@@ -14,13 +14,13 @@ const assert = require('node:assert/strict');
       templates:[{id:'default',name:'Default'},{id:'preset:7',name:'Blue'}],
       grants:[{identity:'user:2',template_ids:['default'],default_template_id:'default',editable:false}]
     };
-    let blocked = true, saves = 0;
+    let blocked = true, saves = 0, rejectSave = false, config = {model:"ql720nw",ip:"192.168.10.8",port:9100,roll:"DK-22205",snmp:true};
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', m => { if (/confirm|allow-modals/.test(m.text())) errors.push(m.text()); });
     await page.route('**/*', async route => {
       const req = route.request(), path = new URL(req.url()).pathname;
       if (path === '/') return route.fulfill({contentType:'text/html', body:
-        '<iframe style="width:360px;height:740px" sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-downloads allow-popups-to-escape-sandbox" src="/plugin-page/label-printer"></iframe>'});
+        '<a href="/host-page">Host page</a><iframe id="plugin-frame" style="width:360px;height:740px" sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-downloads allow-popups-to-escape-sandbox" src="/plugin-page/label-printer"></iframe>'});
       if (path === '/plugin-page/label-printer') return route.fulfill({path:'label_printer/page.html',contentType:'text/html'});
       if (path === '/api/v1/spools') return route.fulfill({json:{items:[],total:0}});
       if (path.endsWith('/me')) return route.fulfill({json:{language:'de'}});
@@ -68,8 +68,12 @@ const assert = require('node:assert/strict');
             'printer-state':[5],'printer-resolution-supported':['300 × 300 dpi'],
             'media-ready':[],'media-supported':[],'document-format-supported':['application/pdf']}}});
       }
-      if (path.endsWith('/config') && req.method() === 'PUT') saves++;
-      if (path.endsWith('/config')) return route.fulfill({json:{model:'ql720nw',ip:'192.168.10.8',port:9100,roll:'DK-22205',snmp:true}});
+      if (path.endsWith('/config') && req.method() === 'PUT') {
+        if (rejectSave) return route.fulfill({status:422,json:{detail:{code:'invalid'}}});
+        saves++;
+        config = req.postDataJSON();
+      }
+      if (path.endsWith('/config')) return route.fulfill({json:config});
       if (path.includes('/preview') || path.endsWith('.png')) return route.fulfill({
         contentType:'image/svg+xml', headers:{'X-Preview-Id':'id7'},
         body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="62"/>'});
@@ -92,6 +96,38 @@ const assert = require('node:assert/strict');
     await page.goto('http://192.168.10.5/');
     const f = page.frameLocator('iframe'), el = id => f.locator('#'+id);
     await el('openSettings').click();
+    const unloadGuard = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload',{cancelable:true})));
+    const leave = value => el('leaveDialog').locator('button[value="'+value+'"]').click();
+    await el('printerName').fill('Test');
+    await el('saveBar').waitFor();
+    assert(await unloadGuard());
+    await f.locator('nav a.brand').click();
+    await leave('cancel');
+    await el('printerName').fill('');
+    assert.equal(await unloadGuard(),false);
+    assert(await el('saveBar').isHidden());
+    await el('printerName').fill('Test');
+    await page.getByText('Host page').click();
+    await leave('cancel');
+    assert.equal(await el('printerName').inputValue(),'Test');
+    await el('openQuick').click();
+    await el('leaveDialog').waitFor();
+    await page.keyboard.press('Escape');
+    await el('leaveDialog').waitFor({state:'hidden'});
+    assert(await el('saveBar').isVisible());
+    rejectSave = true;
+    await el('openQuick').click();
+    await leave('save');
+    await el('saveError').getByText(/Eingaben/).waitFor();
+    assert.equal(await el('printerName').inputValue(),'Test');
+    assert(await el('adminView').isVisible());
+    rejectSave = false;
+    await el('openQuick').click();
+    await leave('discard');
+    await el('quick').waitFor();
+    await el('openSettings').click();
+    assert.equal(await el('printerName').inputValue(),'');
+    assert(await el('saveBar').isHidden());
     await el('print').click();
     await el('confirmation').waitFor();
     assert.match(await el('destination').textContent(), /DK-22205/);
@@ -124,6 +160,7 @@ const assert = require('node:assert/strict');
     await el('model').selectOption('550t');
     await el('status').click();
     await f.getByText(/SKU 99010.*Restetiketten 137/).waitFor();
+    assert(await el('saveBar').isVisible());
     await el('sample').click();
     await el('print').click();
     assert.match(await el('destination').textContent(), /DYMO LabelWriter 550 Turbo/);
@@ -234,12 +271,22 @@ const assert = require('node:assert/strict');
     await el('applyPrinter').click();
     assert.equal(await el('ippUri').inputValue(),'ipps://192.168.10.21:631/ipp/print');
     await el('pinned').waitFor();
+    assert(await el('saveBar').isVisible());
+    assert(await el('saveBar').evaluate(e => e.scrollWidth <= e.clientWidth));
     assert.equal(saves,previousSaves);
     const saved = page.waitForRequest(r => r.url().endsWith('/config') && r.method()==='PUT');
     await el('save').click();
     assert.equal((await saved).postDataJSON().certificate_sha256,'ab'.repeat(32));
     await el('ip').fill('192.168.10.20');
     assert(await el('pinned').isHidden());
+    await el('discard').click();
+    await el('pinned').waitFor();
+    assert.equal(await el('ip').inputValue(),'192.168.10.21');
+    await el('printerName').fill('Werkstatt');
+    await el('openQuick').click();
+    await leave('save');
+    await el('quickPrinter').getByText('Werkstatt').waitFor();
+    assert(await el('saveBar').isHidden());
     assert.equal(jobs.length,6);
     await page.route('**/label-printer/config', route => route.fulfill({body:'null',contentType:'application/json'}));
     await page.goto('http://test.local/');

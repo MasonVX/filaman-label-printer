@@ -8,7 +8,7 @@
 :root { color-scheme:dark; --bg:#111613; --panel:#1b231e; --field:#141c17; --text:#edf5f0; --muted:#b0beb5; --line:#36483d; --accent:#68e3b6; --ink:#0c281e; --error:#ff9898; }
 [data-theme=light] { color-scheme:light; --bg:#f4f7f5; --panel:white; --field:#f9fbfa; --text:#17201b; --muted:#52635a; --line:#cbd9d0; --accent:#00734e; --ink:white; --error:#b51e32; }
 * { box-sizing:border-box }
-body { margin:auto; width:min(1024px,calc(100% - 32px)); padding:25px 0 56px; background:var(--bg); color:var(--text); font:15px/1.5 system-ui,sans-serif }
+body { margin:auto; width:min(1024px,calc(100% - 32px)); padding:25px 0 calc(56px + var(--save-height,0px)); background:var(--bg); color:var(--text); font:15px/1.5 system-ui,sans-serif }
 nav,.brand,.row { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
 a { color:var(--muted); font-weight:600 }
 .brand { color:inherit; margin-right:auto; text-decoration:none; font-size:18px }
@@ -113,6 +113,23 @@ output:empty { margin:0 }
   #quick header,.picker,.proof { padding:14px }
   #switcher button { padding-inline:9px }
 }
+html { scroll-padding-bottom:calc(12px + var(--save-height,0px)) }
+#saveBar { position:fixed; z-index:5; bottom:0; left:0; right:0; background:var(--panel); border-top:3px solid #e6ac39; box-shadow:0 -6px 20px #0002 }
+#saveBar>.row { margin:auto; max-width:1056px; padding:12px 16px calc(12px + env(safe-area-inset-bottom)); background:#e9a72c18 }
+#saveBar strong { color:#ffd477 }
+[data-theme=light] #saveBar strong { color:#754700 }
+#saveBar .notice { flex:1 1 260px; overflow-wrap:anywhere }
+#saveError:not(:empty) { margin-top:4px }
+#saveBar .actions { margin-left:auto }
+#leaveDialog { width:min(440px,94vw); max-width:94vw; padding:20px; color:var(--text); background:var(--panel); border-radius:16px; border:1px solid var(--line) }
+#leaveDialog::backdrop { background:#0009 }
+#leaveDialog .row { justify-content:flex-end; gap:8px }
+@media(max-width:480px) {
+  #saveBar>.row { gap:8px; padding-top:8px }
+  #saveBar .actions { width:100% }
+  #saveBar button { flex:1 }
+  #leaveDialog button { width:100% }
+}
 </style>
 </head>
 <body>
@@ -185,7 +202,6 @@ output:empty { margin:0 }
     <p class="hint" data-t="rawWarning"></p>
   </div>
   <div class="row">
-    <button id="save" class="primary" data-t="save"></button>
     <button id="status" data-t="status"></button>
   </div>
   <output id="connection" aria-live="polite"></output>
@@ -251,6 +267,24 @@ output:empty { margin:0 }
   </section>
 </fieldset>
 </section>
+<footer id="saveBar" hidden>
+  <div class="row">
+    <div class="notice" role="status"><strong data-t="dirty"></strong><output id="saveError"></output></div>
+    <div class="row actions">
+      <button id="discard" data-t="discard"></button>
+      <button id="save" class="primary" data-t="save"></button>
+    </div>
+  </div>
+</footer>
+<dialog id="leaveDialog" aria-labelledby="leaveTitle" aria-describedby="leaveText">
+  <h2 id="leaveTitle" data-t="dirty"></h2>
+  <p id="leaveText" data-t="leaveText"></p>
+  <form method="dialog" class="row">
+    <button value="cancel" data-t="cancel" autofocus></button>
+    <button value="discard" data-t="discard"></button>
+    <button value="save" class="primary" data-t="save"></button>
+  </form>
+</dialog>
 <dialog id="ippTools" aria-labelledby="ippTitle">
   <header class="row"><h2 id="ippTitle" data-t="findPrinter"></h2><button id="closeDiscovery" aria-labelledby="cancelDiscovery">×</button></header>
   <article>
@@ -390,7 +424,9 @@ const strings = {
     "denied": "Permission denied or session expired.",
     "invalid": "Check your entries.",
     "unavailable": "Could not load saved presets.",
-    "dirty": "Changes have not been saved yet.",
+    "dirty": "Unsaved printer settings",
+    "discard": "Discard",
+    "leaveText": "Save your printer settings before leaving?",
     "locked": "Another printer operation is in progress.",
     "stale": "The label changed. Reload the preview.",
     "privateIp": "Enter a private IPv4 address.",
@@ -591,7 +627,9 @@ const strings = {
     "denied": "Berechtigung fehlt oder Sitzung abgelaufen.",
     "invalid": "Bitte prüfe die Eingaben.",
     "unavailable": "Eigene Vorlagen konnten nicht geladen werden.",
-    "dirty": "Änderungen noch nicht gespeichert.",
+    "dirty": "Ungespeicherte Druckereinstellungen",
+    "discard": "Verwerfen",
+    "leaveText": "Möchtest du die Druckereinstellungen vor dem Verlassen speichern?",
     "locked": "Ein anderer Druckervorgang läuft bereits.",
     "stale": "Das Etikett hat sich geändert. Lade die Vorschau neu.",
     "privateIp": "Gib eine private IPv4-Adresse ein.",
@@ -796,6 +834,7 @@ function show(id, text, failed=false) {
   $(id).className = failed ? 'error' : '';
 }
 function freeze(value) {
+  $('save').disabled = $('discard').disabled = value;
   $('openQuick').disabled = $('setup').disabled = $('labels').disabled = value;
 }
 function closeConfirmation() {
@@ -1076,7 +1115,7 @@ $('setup').oninput = event => {
   diagnostics('connection');
   diagnostics('result');
   show('result','');
-  show('connection', t('dirty'));
+  show('connection','');
   if (['ip','port','ippUri','model'].includes(event.target.id)) setCertificate(null);
   if (event.target === $('model')) {
     $('port').value = $('model').value === 'ipp' ? 631 : 9100;
@@ -1085,6 +1124,7 @@ $('setup').oninput = event => {
     updateRolls();
   }
   updateMode();
+  updateSaveBar();
   if (spoolMode) clearPreview();
   else if (event.target === $('roll') || event.target === $('model')) loadPreview();
   else if (previewKey) previewKey = key();
@@ -1101,11 +1141,98 @@ function mode(useSpool) {
 $('sample').onclick = () => mode(false);
 $('spool').onclick = () => mode(true);
 $('preview').onclick = loadPreview;
-$('save').onclick = () => validPrinter() && perform('connection', async () => {
+let savedPrinter = null;
+const dirty = () => savedPrinter && JSON.stringify(settings()) !== JSON.stringify(savedPrinter);
+function restorePrinter(config) {
+  $('model').value = config?.model || 'ipp';
+  $('ip').value = config?.ip || '';
+  $('port').value = config?.port ?? 631;
+  updateRolls();
+  if (config) $('roll').value = config.roll;
+  $('printerName').value = config?.printer_name || '';
+  $('ippUri').value = config?.ipp_uri || '';
+  setCertificate(config?.certificate_sha256);
+  $('method').value = config?.raw_only ? 'raw' : config?.model === 'ql720nw' && !config.snmp ? 'raster' : 'snmp';
+  updateMode();
+  savedPrinter = settings();
+  updateSaveBar();
+}
+function updateSaveBar() {
+  $('saveBar').hidden = !dirty();
+  show('saveError','');
+  guardNavigation(!$('saveBar').hidden);
+}
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty('--save-height', $('saveBar').offsetHeight+'px');
+}).observe($('saveBar'));
+
+async function savePrinter() {
+  if (!validPrinter()) {
+    show('saveError',t('invalid'),true);
+    return false;
+  }
   closeConfirmation();
-  await request(base + '/config', 'PUT');
-  show('connection', t('saved'));
-});
+  freeze(true);
+  show('saveError',t('busy'));
+  try {
+    const saved = await request(base+'/config','PUT');
+    $('printerName').value = saved.printer_name || '';
+    savedPrinter = settings();
+    updateSaveBar();
+    show('connection',t('saved'));
+    return true;
+  } catch (error) {
+    show('saveError',errorText(error),true);
+    return false;
+  } finally { freeze(false); }
+}
+function discardPrinter() {
+  restorePrinter(savedPrinter);
+  diagnostics('connection');
+  show('connection','');
+  if (spoolMode) clearPreview();
+  else loadPreview();
+}
+$('save').onclick = savePrinter;
+$('discard').onclick = discardPrinter;
+
+const leaveDialog = $('leaveDialog');
+function askToLeave(next) {
+  if (!dirty()) return next();
+  if (leaveDialog.open || $('setup').disabled) return;
+  leaveDialog.returnValue = '';
+  leaveDialog.onclose = async () => {
+    if (leaveDialog.returnValue === 'discard') discardPrinter();
+    else if (leaveDialog.returnValue !== 'save' || !await savePrinter()) return;
+    next();
+  };
+  leaveDialog.showModal();
+}
+function guardLink(event) {
+  const link = event.target.closest?.('a[href]');
+  if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey ||
+      event.shiftKey || event.altKey || link.hasAttribute('download') ||
+      (link.target && link.target !== '_self') || link.origin !== location.origin ||
+      link.getAttribute('href').startsWith('#')) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  askToLeave(() => link.click());
+}
+function warnOnUnload(event) {
+  event.preventDefault();
+  event.returnValue = '';
+}
+// FilaMan renders the plugin in a same-origin iframe. Only guard its own host
+// while settings differ from the last successful load or save.
+const host = window.frameElement?.id === 'plugin-frame' ? window.parent : window;
+function guardNavigation(enabled) {
+  const action = enabled ? 'addEventListener' : 'removeEventListener';
+  document[action]('click',guardLink,true);
+  if (host !== window) host.document[action]('click',guardLink,true);
+  host[action]('beforeunload',warnOnUnload);
+}
+window.addEventListener('pagehide', () => guardNavigation(false));
+window.addEventListener('pageshow', () => guardNavigation(!!dirty()));
 $('status').onclick = () => validPrinter() && perform('connection', async () => {
   closeConfirmation();
   const s = await request(base + '/test/status', 'POST');
@@ -1304,14 +1431,7 @@ async function init() {
   freeze(true);
   try {
     const cfg = await request(base + '/config');
-    if (cfg) for (const id of ['model','ip','port']) $(id).value = cfg[id];
-    updateRolls();
-    if (cfg) $('roll').value = cfg.roll;
-    $('printerName').value = cfg?.printer_name || '';
-    $('ippUri').value = cfg?.ipp_uri || '';
-    setCertificate(cfg?.certificate_sha256);
-    $('method').value = cfg?.raw_only ? 'raw' : cfg?.model === 'ql720nw' && !cfg.snmp ? 'raster' : 'snmp';
-    updateMode();
+    restorePrinter(cfg);
     try {
       const presets = await request('/api/v1/labels/presets');
       for (const p of presets) {
@@ -1490,7 +1610,7 @@ async function openQuick() {
     if (version === queryVersion) message(explain(error), true);
   }
 }
-$('openQuick').onclick = () => { if (!printing) openQuick(); };
+$('openQuick').onclick = () => { if (!printing) askToLeave(openQuick); };
 $('openSettings').onclick = () => {
   if (printing || !$('adminView').hidden) return;
   resetSpools();
