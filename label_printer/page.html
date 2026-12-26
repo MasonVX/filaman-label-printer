@@ -55,45 +55,70 @@ output:empty { margin:0 }
 @media(max-width:800px){ main { grid-template-columns:1fr } fieldset { padding:17px } }
 @media(max-width:440px){ nav { font-size:13px; gap:8px } .brand { gap:6px; font-size:15px } .brand img { width:30px; height:30px } #spoolFields .split { grid-template-columns:1fr; gap:0 } }
 
-body.quick-mode { width:100%; padding:0; overflow:hidden }
-.quick-mode > :not(#quick) { display:none }
-#quick:not([hidden]) { display:grid; height:100dvh; grid-template-rows:auto minmax(0,1fr) auto }
-#quick header,#quick footer { padding:16px 18px; background:var(--panel) }
-#quick header { border-bottom:1px solid var(--line) }
-#quick footer { border-top:1px solid var(--line); padding-bottom:max(16px,env(safe-area-inset-bottom)) }
-#quickPrinter { font-size:17px; font-weight:650; overflow-wrap:anywhere }
-#quickStock { color:var(--muted); font-size:13px }
-#quick header label { margin-top:12px }
-#quickList { overflow:auto; padding:16px; overscroll-behavior:contain }
-#quickList label { display:block; margin:0 0 12px; padding:12px; background:var(--panel); border:1px solid var(--line); border-radius:14px; cursor:pointer; overflow-wrap:anywhere }
-#quickList label:has(:checked) { border-color:var(--accent) }
-#quickList input { width:18px; height:18px; min-height:0; margin:0 8px 0 0; vertical-align:middle; accent-color:var(--accent) }
-#quickList img { width:100%; display:block; margin-top:12px; border-radius:6px; background:white }
-#quickList img[hidden] { display:none }
-#quickList output { color:var(--muted) }
-#quickList output.error { color:var(--error) }
-#quickResult:not(:empty) { margin:0 0 10px; max-height:18dvh; overflow:auto }
-#quickPrint { width:100%; min-height:48px }
+#switcher { margin:18px 0; width:fit-content; max-width:100% }
+#switcher button { white-space:nowrap; padding-inline:16px }
+#quick:not([hidden]) { display:grid; gap:16px; grid-template-columns:1fr 1fr; align-items:start }
+#quick header,.picker,.proof { border:1px solid var(--line); padding:18px; border-radius:16px; background:var(--panel); min-width:0 }
+#quick header { grid-column:1/-1; display:grid; grid-template-columns:1fr 1fr; gap:18px; align-items:center }
+#quick header label,.picker label { margin:0 }
+#quickPrinter { font-size:18px; font-weight:650; overflow-wrap:anywhere }
+#quickStock,.meta { color:var(--muted); font-size:13px }
+#quickList { max-height:52dvh; overflow:auto; margin:12px 0; scrollbar-gutter:stable }
+#quickList label { display:flex; align-items:center; gap:10px; padding:12px 8px; border-bottom:1px solid var(--line); cursor:pointer; overflow-wrap:anywhere }
+#quickList label:has(:checked) { background:var(--field); color:var(--accent) }
+#quickList input { width:18px; height:18px; min-height:0; margin:0; flex:none; accent-color:var(--accent) }
+.swatch { width:17px; height:17px; border-radius:50%; flex:none; border:1px solid var(--line) }
+.meta { display:block; font-weight:400 }
+#quickMore,#quickPrint { width:100% }
+#quickPrint { min-height:48px }
+#quickPreviews { max-height:48dvh; overflow:auto; margin:12px 0 }
+#quickPreviews figure { margin:0 0 12px; padding:12px; border-radius:10px; background:var(--field); font-size:14px; overflow-wrap:anywhere }
+#quickPreviews img:not([hidden]) { width:100%; display:block; margin-top:10px; border-radius:5px; background:white }
+#quickPreviews:empty { display:none }
+#quickResult { margin:12px 0; max-height:18dvh; overflow:auto }
+#quickResult:empty { margin:0 }
+#quickCount { font-size:13px; color:var(--muted) }
+#quick footer { position:sticky; bottom:0; padding:8px 0; background:var(--panel) }
+@media(max-width:720px){
+  #quick:not([hidden]),#quick header { grid-template-columns:1fr }
+  #quickList { max-height:32dvh }
+  #quick header,.picker,.proof { padding:14px }
+  #switcher button { padding-inline:9px }
+}
 </style>
 </head>
 <body>
-<section id="quick" hidden>
-  <header>
-    <div id="quickPrinter" data-t="printer"></div>
-    <div id="quickStock"></div>
-    <label><span data-t="preset"></span><select id="quickPreset" disabled></select></label>
-  </header>
-  <div id="quickList"></div>
-  <footer>
-    <output id="quickResult" aria-live="polite"></output>
-    <button id="quickPrint" class="primary" data-t="quickPrint" disabled></button>
-  </footer>
-</section>
 <nav>
   <a class="brand" href="/"><img src="/logo.png" width="38" height="38" alt=""><b>FilaMan</b></a>
   <a href="/admin/system" data-t="plugins"></a>
 </nav>
 <h1>Label Printer</h1>
+<div class="tabs" id="switcher">
+  <button id="openQuick" aria-pressed="true" aria-controls="quick" data-t="quickTitle"></button>
+  <button id="openSettings" aria-pressed="false" aria-controls="adminView" data-t="settingsTab"></button>
+</div>
+<section id="quick">
+  <header>
+    <div><small data-t="printer"></small><div id="quickPrinter">—</div><div id="quickStock"></div></div>
+    <label><span data-t="preset"></span><select id="quickPreset" disabled></select></label>
+  </header>
+  <section class="picker">
+    <div class="row"><h2 id="quickHeading" data-t="recent"></h2><span id="quickCount"></span></div>
+    <label><input id="quickSearch" type="search" maxlength="200" autocomplete="off" disabled></label>
+    <div id="quickList"></div>
+    <output id="quickNotice" aria-live="polite"></output>
+    <button id="quickMore" hidden data-t="moreSpools"></button>
+  </section>
+  <section class="proof">
+    <h2 data-t="previewTitle"></h2>
+    <div id="quickPreviews"></div>
+    <footer>
+      <output id="quickResult" aria-live="polite"></output>
+      <button id="quickPrint" class="primary" data-t="quickPrint" disabled></button>
+    </footer>
+  </section>
+</section>
+<section id="adminView" hidden>
 <p data-t="intro"></p>
 <main>
 <fieldset id="setup" disabled>
@@ -185,16 +210,24 @@ body.quick-mode { width:100%; padding:0; overflow:hidden }
     <div class="row"><button id="cancelRevoke" data-t="cancel"></button><button id="confirmRevoke" data-t="revoke"></button></div>
   </section>
 </fieldset>
+</section>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
 const strings = {
   "en": {
     "quickPrint": "Print",
-    "quickEmpty": "No active spools for this selection.",
-    "quickSelect": "Select the labels to print.",
-    "quickContext": "Open Quick print from an existing filament or a filament selection.",
-    "quickSetup": "Save a printer in Label Printer first.",
+    "quickTitle": "Quick print",
+    "settingsTab": "Settings",
+    "recent": "Recently added",
+    "searchResults": "Search results",
+    "searchPlaceholder": "Spool ID, manufacturer, material or color",
+    "moreSpools": "Load more",
+    "previewTitle": "Preview",
+    "noMatches": "No matching spools.",
+    "quickEmpty": "No active spools.",
+    "quickSelect": "Select a spool to preview its label.",
+    "quickSetup": "Save a printer in Settings first.",
     "quickChanged": "Printer settings changed. Reopen Quick print.",
     "quickDenied": "Printing requires plugin administration and spool read permissions.",
     "quickSent": "Sent",
@@ -332,10 +365,17 @@ const strings = {
   },
   "de": {
     "quickPrint": "Drucken",
-    "quickEmpty": "Keine aktiven Spulen für diese Auswahl.",
-    "quickSelect": "Wähle die zu druckenden Etiketten aus.",
-    "quickContext": "Öffne den Schnelldruck über ein bestehendes Filament oder eine Filamentauswahl.",
-    "quickSetup": "Speichere zuerst einen Drucker in Label Printer.",
+    "quickTitle": "Schnelldruck",
+    "settingsTab": "Einstellungen",
+    "recent": "Zuletzt angelegt",
+    "searchResults": "Suchergebnisse",
+    "searchPlaceholder": "Spulen-ID, Hersteller, Material oder Farbe",
+    "moreSpools": "Mehr laden",
+    "previewTitle": "Vorschau",
+    "noMatches": "Keine passenden Spulen gefunden.",
+    "quickEmpty": "Keine aktiven Spulen vorhanden.",
+    "quickSelect": "Wähle eine Spule für die Etikettenvorschau aus.",
+    "quickSetup": "Speichere zuerst einen Drucker unter Einstellungen.",
     "quickChanged": "Die Druckereinstellungen haben sich geändert. Öffne den Schnelldruck erneut.",
     "quickDenied": "Zum Drucken sind Plugin-Verwaltungsrechte und Leserechte für Spulen erforderlich.",
     "quickSent": "Gesendet",
@@ -531,6 +571,8 @@ function translate(locale) {
   document.documentElement.lang = lang;
   document.querySelectorAll('[data-t]').forEach(node => node.textContent = t(node.dataset.t));
   $('image').alt = t('label');
+  $('quickSearch').placeholder = t('searchPlaceholder');
+  $('quickSearch').setAttribute('aria-label', t('searchPlaceholder'));
 }
 document.documentElement.dataset.theme = localStorage.getItem('theme') || 'brand';
 translate(localStorage.getItem('lang'));
@@ -559,7 +601,7 @@ function show(id, text, failed=false) {
   $(id).className = failed ? 'error' : '';
 }
 function freeze(value) {
-  $('setup').disabled = $('labels').disabled = value;
+  $('openQuick').disabled = $('setup').disabled = $('labels').disabled = value;
 }
 function closeConfirmation() {
   $('confirmation').hidden = true;
@@ -863,8 +905,6 @@ $('confirmRevoke').onclick = () => {
 async function init() {
   freeze(true);
   try {
-    const me = await request('/api/v1/me').catch(() => null);
-    if (me?.language) translate(me.language);
     const cfg = await request(base + '/config');
     if (cfg) for (const id of ['model','ip','port']) $(id).value = cfg[id];
     updateRolls();
@@ -884,193 +924,227 @@ async function init() {
       if (accessData.identities.length) show('accessResult','');
     });
   } catch (error) {
+    $('openQuick').disabled = false;
     show('connection', errorText(error), true);
   }
 }
-// The launcher ID selects a layout only. FilaMan supplies the live context
-// through the embedded frame protocol and authorizes each API request.
-function filamentContext(launcher) {
-  return new Promise((resolve, reject) => {
-    const type = 'filaman:filament-context';
-    const request_id = crypto.getRandomValues(new Uint32Array(4)).join('-');
-    const fail = () => { cleanup(); reject(new Error('quickContext')); };
-    const timer = setTimeout(fail, 5000);
-    function cleanup() {
-      clearTimeout(timer);
-      window.removeEventListener('message', receive);
-    }
-    function receive({source, origin, data}) {
-      if (source !== window.parent || origin !== location.origin ||
-          data?.type !== type || data.request_id !== request_id) return;
-      const ids = launcher === 'quick-editor' && data.mode === 'edit' ? [data.filament_id]
-        : launcher === 'quick-selection' && data.mode === 'selection' ? data.filament_ids : null;
-      if (!Array.isArray(ids) || !ids.length || !ids.every(id => Number.isSafeInteger(id) && id > 0)) return fail();
-      cleanup();
-      resolve([...new Set(ids)]);
-    }
-    if (window.parent === window) return fail();
-    window.addEventListener('message', receive);
-    window.parent.postMessage({type, request_id}, location.origin);
-  });
-}
 
-async function filamentSpools(ids) {
-  const found = new Map();
-  for (let offset=0; offset<ids.length; offset+=40) {
-    const chunk = ids.slice(offset, offset+40);
-    const query = new URLSearchParams({page_size:'200', include_archived:'false'});
-    for (const id of chunk) query.append('filament_id', id);
-    for (let page=1; ; page++) {
-      query.set('page', page);
-      const data = await request('/api/v1/spools?' + query);
-      for (const spool of data.items) {
-        if (chunk.includes(spool.filament_id) && !spool.archived_at &&
-            Number.isSafeInteger(spool.id) && spool.id > 0) found.set(spool.id, spool);
-      }
-      if (!data.items.length || page * (data.page_size || 200) >= data.total) break;
-    }
+const preset = $('quickPreset'), printButton = $('quickPrint'), list = $('quickList');
+const search = $('quickSearch'), more = $('quickMore'), previews = $('quickPreviews');
+const message = (text, error=false) => show('quickResult', text, error);
+const explain = (error, sending=false) => error.detail?.code === 'denied' ? t('quickDenied') : errorText(error, sending);
+const cards = new Map();
+let cfg, printing = false, page = 0, timer, queryVersion = 0, adminStarted = false;
+const selected = () => [...cards.values()].filter(c => c.check.checked);
+function update() {
+  const chosen = selected();
+  printButton.disabled = printing || !chosen.length || chosen.some(c => !c.token);
+  printButton.textContent = t('quickPrint') + (chosen.length ? ' ('+chosen.length+')' : '');
+}
+function path(card, action) {
+  const query = new URLSearchParams({preset_id:preset.value});
+  if (action === 'preview') query.set('roll', cfg.roll);
+  return base+'/spool/'+card.id+'/'+action+'?'+query;
+}
+function clearCard(c) {
+  c.version++;
+  c.token = null;
+  c.figure.remove();
+  c.img.hidden = true;
+  if (c.url) URL.revokeObjectURL(c.url);
+  c.url = null;
+}
+async function previewCard(c) {
+  clearCard(c);
+  update();
+  if (!c.check.checked) return;
+  const version = c.version;
+  c.note.className = '';
+  c.note.textContent = t('busy');
+  previews.append(c.figure);
+  try {
+    const response = await request(path(c,'preview'), 'GET', 'quick');
+    const token = response.headers.get('X-Preview-Id');
+    if (!token) throw Error();
+    const blob = await response.blob();
+    if (version !== c.version) return;
+    c.url = URL.createObjectURL(blob);
+    c.img.src = c.url;
+    await c.img.decode();
+    if (version !== c.version) return;
+    c.token = token;
+    c.img.hidden = false;
+    c.note.textContent = '';
+  } catch (error) {
+    if (version !== c.version) return;
+    c.note.className = 'error';
+    c.note.textContent = t('quickPreview')+' · '+explain(error);
   }
-  return [...found.values()];
+  update();
 }
-
-async function quickPrint(launcher) {
-  document.body.classList.add('quick-mode');
+function addSpool(spool) {
+  const id = spool.id, f = spool.filament || {};
+  if (cards.has(id) || spool.archived_at || !Number.isSafeInteger(id) || id < 1) return;
+  const row = document.createElement('label'), check = document.createElement('input');
+  check.type = 'checkbox';
+  const swatch = document.createElement('span');
+  swatch.className = 'swatch';
+  const color = f.colors?.[0]?.color?.hex_code || '';
+  if (/^#?[a-f0-9]{6}([a-f0-9]{2})?$/i.test(color)) swatch.style.backgroundColor = '#'+color.replace(/^#/,'');
+  const name = document.createElement('span'), meta = document.createElement('span');
+  name.textContent = ['#'+id, f.designation || f.material_type].filter(Boolean).join(' · ');
+  meta.className = 'meta';
+  meta.textContent = [f.manufacturer?.name, f.manufacturer_color_name,
+    spool.remaining_weight_g == null ? '' : Math.round(spool.remaining_weight_g)+' g'].filter(Boolean).join(' · ');
+  const figure = document.createElement('figure'), img = document.createElement('img'), note = document.createElement('output');
+  img.alt = t('label')+' #'+id;
+  img.hidden = true;
+  figure.append(document.createTextNode(name.textContent), img, note);
+  name.append(meta);
+  row.append(check, swatch, name);
+  list.append(row);
+  const c = {id, check, figure, img, note, version:0};
+  cards.set(id,c);
+  check.onchange = () => {
+    message(selected().length ? '' : t('quickSelect'));
+    previewCard(c);
+  };
+}
+async function loadSpools(version) {
+  const term = search.value.trim();
+  const query = new URLSearchParams({page:page+1, page_size:10, sort_by:'created_at',
+    sort_order:'desc', include_archived:'false'});
+  if (term) query.set('search',term);
+  more.disabled = true;
+  show('quickNotice',t('busy'));
+  try {
+    const data = await request('/api/v1/spools?'+query);
+    if (version !== queryVersion) return;
+    for (const spool of data.items) addSpool(spool);
+    page++;
+    $('quickCount').textContent = cards.size+' / '+data.total;
+    more.hidden = !data.items.length || page * 10 >= data.total;
+    show('quickNotice',cards.size ? '' : t(term ? 'noMatches' : 'quickEmpty'));
+  } catch (error) {
+    if (version === queryVersion) show('quickNotice',explain(error),true);
+  } finally {
+    if (version === queryVersion) more.disabled = printing;
+  }
+}
+function resetSpools() {
+  clearTimeout(timer);
+  queryVersion++;
+  page = 0;
+  for (const c of cards.values()) clearCard(c);
+  cards.clear();
+  list.replaceChildren();
+  list.scrollTop = 0;
+  $('quickCount').textContent = '';
+  $('quickHeading').textContent = t(search.value.trim() ? 'searchResults' : 'recent');
+  more.hidden = true;
+  show('quickNotice','');
+  update();
+}
+search.oninput = () => {
+  resetSpools();
+  message(t('quickSelect'));
+  timer = setTimeout(() => loadSpools(queryVersion), 250);
+};
+more.onclick = () => loadSpools(queryVersion);
+preset.onchange = () => {
+  message(selected().length ? '' : t('quickSelect'));
+  for (const c of cards.values()) previewCard(c);
+};
+async function openQuick() {
+  $('adminView').hidden = true;
   $('quick').hidden = false;
-  const preset = $('quickPreset'), print = $('quickPrint'), list = $('quickList');
-  const message = (text, error=false) => show('quickResult', text, error);
-  const explain = (error, sending=false) => error.detail?.code === 'denied' ? t('quickDenied')
-    : error.message === 'quickContext' ? t('quickContext') : errorText(error, sending);
+  $('openSettings').setAttribute('aria-pressed','false');
+  $('openQuick').setAttribute('aria-pressed','true');
+  search.value = '';
+  resetSpools();
+  const version = queryVersion;
+  search.disabled = preset.disabled = true;
+  preset.replaceChildren();
+  $('quickPrinter').textContent = '—';
+  $('quickStock').textContent = '';
   message(t('busy'));
   try {
-    const me = await request('/api/v1/me').catch(() => null);
-    if (me?.language) translate(me.language);
-    const ids = await filamentContext(launcher);
-    const cfg = await request(base + '/config');
-    if (!cfg) return message(t('quickSetup'), true);
+    const config = await request(base+'/config');
+    if (version !== queryVersion) return;
+    if (!config) return message(t('quickSetup'), true);
+    cfg = config;
     $('quickPrinter').textContent = [...$('model').options].find(o => o.value === cfg.model).textContent;
-    $('quickStock').textContent = [cfg.roll, profiles[cfg.model][cfg.roll]+' mm', cfg.raw_only && t('quickRaw')].filter(Boolean).join(' · ');
-    const [presets, spools] = await Promise.all([request('/api/v1/labels/presets'), filamentSpools(ids)]);
+    $('quickStock').textContent = [cfg.roll,profiles[cfg.model][cfg.roll]+' mm',cfg.raw_only && t('quickRaw')].filter(Boolean).join(' · ');
+    const presets = await request('/api/v1/labels/presets');
+    if (version !== queryVersion) return;
     preset.add(new Option(t('standard'), '0'));
     for (const item of presets) preset.add(new Option(item.name, item.id, false, !!item.selected));
-    if (!spools.length) return message(t('quickEmpty'));
-    preset.disabled = false;
-    let printing = false, generation = 0;
-    const cards = spools.map(spool => {
-      const row = document.createElement('label');
-      const check = document.createElement('input');
-      check.type = 'checkbox';
-      check.checked = spools.length === 1;
-      check.hidden = check.disabled = spools.length === 1;
-      const img = document.createElement('img'), note = document.createElement('output');
-      img.alt = t('label')+' #'+spool.id;
-      img.hidden = true;
-      const text = [t('spool')+' #'+spool.id, spool.filament?.designation,
-        spool.remaining_weight_g == null ? '' : Math.round(spool.remaining_weight_g)+' g'];
-      row.append(check, document.createTextNode(text.filter(Boolean).join(' · ')), img, note);
-      list.append(row);
-      check.onchange = () => { message(''); update(); };
-      return {id:spool.id, row, check, img, note};
-    });
-    const selected = () => cards.filter(c => c.check.checked);
-    function update() {
-      const chosen = selected();
-      print.disabled = printing || !chosen.length || chosen.some(c => !c.token);
-      print.textContent = t('quickPrint') + (cards.length > 1 ? ' ('+chosen.length+')' : '');
-    }
-    function path(card, action) {
-      const query = new URLSearchParams({preset_id:preset.value});
-      if (action === 'preview') query.set('roll', cfg.roll);
-      return base+'/spool/'+card.id+'/'+action+'?'+query;
-    }
-    async function previews() {
-      const version = ++generation;
-      for (const c of cards) {
-        c.check.disabled = cards.length === 1;
-        if (cards.length === 1) c.check.checked = true;
-        c.token = null;
-        c.img.hidden = true;
-        if (c.url) URL.revokeObjectURL(c.url);
-        c.note.className = '';
-        c.note.textContent = t('busy');
-      }
-      message(cards.length > 1 && !selected().length ? t('quickSelect') : '');
-      update();
-      for (const c of cards) {
-        if (generation !== version) return;
-        try {
-          const response = await request(path(c,'preview'), 'GET', 'quick');
-          const token = response.headers.get('X-Preview-Id');
-          if (!token) throw Error();
-          const blob = await response.blob();
-          if (generation !== version) return;
-          c.url = URL.createObjectURL(blob);
-          c.img.src = c.url;
-          await c.img.decode();
-          if (generation !== version) return;
-          c.token = token;
-          c.check.disabled = printing || cards.length === 1;
-          c.img.hidden = false;
-          c.note.textContent = '';
-        } catch (error) {
-          if (generation !== version) return;
-          c.check.checked = false;
-          c.check.disabled = true;
-          c.note.className = 'error';
-          c.note.textContent = t('quickPreview')+' · '+explain(error);
-        }
-        update();
-      }
-    }
-    preset.onchange = previews;
-    print.onclick = async () => {
-      if (printing || print.disabled) return;
-      const chosen = selected();
-      printing = preset.disabled = true;
-      for (const c of cards) c.check.disabled = true;
-      update();
-      let sending = false, confirmed = true, active = null;
-      try {
-        message(t('busy'));
-        const current = await request(base+'/config');
-        if (!current || Object.keys(cfg).some(k => cfg[k] !== current[k])) {
-          for (const c of cards) c.token = null;
-          return message(t('quickChanged'), true);
-        }
-        for (const [i,c] of chosen.entries()) {
-          message(t('sending')+' '+(i+1)+' / '+chosen.length);
-          active = c;
-          sending = true;
-          const result = await request(path(c,'print'), 'POST', false, c.token, cfg);
-          sending = false;
-          c.check.checked = false;
-          c.token = null;
-          c.note.className = '';
-          c.note.textContent = t('quickSent');
-          confirmed &&= result.confirmed === true;
-        }
-        message(t('quickSent')+' · '+chosen.length+(confirmed ? '' : ' · '+t('quickCheck')));
-      } catch (error) {
-        if (sending && active) {
-          active.note.className = 'error';
-          active.note.textContent = explain(error, true);
-          if (!error.detail || error.detail.uncertain || error.detail.code === 'stale') {
-            active.token = null;
-            active.check.checked = false;
-          }
-        }
-        message((active ? t('spool')+' #'+active.id+' · ' : '') + explain(error, sending), true);
-      } finally {
-        printing = preset.disabled = false;
-        for (const c of cards) c.check.disabled = cards.length === 1 || !c.token;
-        update();
-      }
-    };
-    await previews();
-  } catch (error) { message(explain(error), true); }
+    search.disabled = preset.disabled = false;
+    message(t('quickSelect'));
+    await loadSpools(version);
+  } catch (error) {
+    if (version === queryVersion) message(explain(error), true);
+  }
 }
-const launcher = new URLSearchParams(location.search).get('launcher_id');
-if (launcher) quickPrint(launcher);
-else init();
+$('openQuick').onclick = () => { if (!printing) openQuick(); };
+$('openSettings').onclick = () => {
+  if (printing || !$('adminView').hidden) return;
+  resetSpools();
+  $('quick').hidden = true;
+  $('adminView').hidden = false;
+  $('openQuick').setAttribute('aria-pressed','false');
+  $('openSettings').setAttribute('aria-pressed','true');
+  if (!adminStarted) { adminStarted = true; init(); }
+};
+function lockQuick(value) {
+  printing = search.disabled = preset.disabled = more.disabled = value;
+  $('openSettings').disabled = $('openQuick').disabled = value;
+  for (const c of cards.values()) c.check.disabled = value;
+  update();
+}
+printButton.onclick = async () => {
+  if (printing || printButton.disabled) return;
+  const chosen = selected();
+  lockQuick(true);
+  let sending = false, confirmed = true, active = null;
+  try {
+    message(t('busy'));
+    const current = await request(base+'/config');
+    if (!current || Object.keys(cfg).some(k => cfg[k] !== current[k])) {
+      for (const c of cards.values()) c.token = null;
+      return message(t('quickChanged'), true);
+    }
+    for (const [i,c] of chosen.entries()) {
+      message(t('sending')+' '+(i+1)+' / '+chosen.length);
+      active = c;
+      sending = true;
+      const result = await request(path(c,'print'), 'POST', false, c.token, cfg);
+      sending = false;
+      c.check.checked = false;
+      c.token = null;
+      c.note.className = '';
+      c.note.textContent = t('quickSent');
+      confirmed &&= result.confirmed === true;
+    }
+    message(t('quickSent')+' · '+chosen.length+(confirmed ? '' : ' · '+t('quickCheck')));
+  } catch (error) {
+    if (sending && active) {
+      active.note.className = 'error';
+      active.note.textContent = explain(error, true);
+      if (!error.detail || error.detail.uncertain || error.detail.code === 'stale') {
+        active.token = null;
+        active.check.checked = false;
+      }
+    }
+    message((active ? t('spool')+' #'+active.id+' · ' : '') + explain(error, sending), true);
+  } finally {
+    lockQuick(false);
+  }
+};
+request('/api/v1/me').catch(() => null).then(me => {
+  if (me?.language) translate(me.language);
+  if (!$('quick').hidden) openQuick();
+});
 </script>
 </body>
 </html>

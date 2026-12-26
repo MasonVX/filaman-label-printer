@@ -4,28 +4,11 @@
   "homepage": "https://github.com/MasonVX/filaman-label-printer",
   "plugin_key": "label_printer",
   "name": "Label Printer",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "author": "MasonVX",
   "description": "Preview and print spool labels and sample labels on a DYMO LabelWriter 550 Turbo or Brother QL-720NW over RAW TCP.",
   "plugin_type": "integration",
-  "page_url": "/plugin-page/label_printer",
+  "page_url": "/plugin-page/label-printer",
   "show_in_nav": true,
-  "dependencies": [],
-  "capabilities": {
-    "ui_launchers": [
-      {
-        "id": "quick-editor",
-        "surface": "filaments.editor",
-        "label": "Quick print",
-        "modes": [
-          "edit"
-        ]
-      },
-      {
-        "id": "quick-selection",
-        "surface": "filaments.selection",
-        "label": "Quick print"
-      }
-    ]
-  }
+  "dependencies": []
 }

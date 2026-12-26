@@ -17,7 +17,7 @@ def validate(tag: str | None) -> str:
     for field, expected in {
         "plugin_key": PLUGIN.name,
         "plugin_type": "integration",
-        "page_url": "/plugin-page/label_printer",
+        "page_url": "/plugin-page/label-printer",
         "icon": "icon.svg",
     }.items():
         if manifest.get(field) != expected:

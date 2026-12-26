@@ -13,11 +13,10 @@ from httpx import ASGITransport, AsyncClient
 from app.api.deps import get_db
 from app.api.v1.admin import create_device, DeviceCreate
 from app.api.v1.devices import register_device
+from app.api.v1.spools import router_spools
 from app.core import middleware
 from app.core.security import Principal
 from app.models.user import User, UserApiKey
-from app.models.plugin import InstalledPlugin
-from app.services.plugin_ui_launchers import discover_ui_launchers
 from app.models.label_preset import LabelPreset, label_preset_name_key
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -51,6 +50,7 @@ async def check_clients(db, spool_id):
     api_key = Principal("api_key", api_key_id=key.id, user_id=owner.id, scopes=key.scopes, is_superadmin=True)
     app = FastAPI()
     app.include_router(plugin.router)
+    app.include_router(router_spools)
     app.dependency_overrides[get_db] = lambda: db
 
     @app.middleware("http")
@@ -72,6 +72,18 @@ async def check_clients(db, spool_id):
             assert (await client.get("access")).status_code == 403
             client.headers.pop("authorization")
             current = user
+            for term in ("", f"#{spool_id}", "Label Lab", "PLA", "no-such-spool"):
+                response = await client.get("http://example.test/spools", params=dict(
+                    page=1, page_size=10, sort_by="created_at", sort_order="desc",
+                    include_archived="false", search=term))
+                assert response.status_code == 200, response.text
+                rows = response.json()["items"]
+                if term == "no-such-spool":
+                    assert not rows
+                else:
+                    assert rows[0]["id"] == spool_id
+                    assert rows[0]["filament"]["manufacturer"]["name"] == "Label Lab"
+            print("Spool listing and search OK")
             listing = (await client.get("access")).json()
             subject = f"device:{device.device_id}"
             template = f"preset:{preset.id}"
@@ -131,6 +143,8 @@ async def check(archive):
         PluginInstallService._validate_zip(data)
         root = PluginInstallService._extract_zip(data, work)
         PluginInstallService._validate_manifest(root)
+        manifest = json.loads((root / "plugin.json").read_text())
+        assert not manifest.get("capabilities", {}).get("ui_launchers")
         await _preflight_plugin_router(root)
         print("FilaMan plugin preflight OK")
 
@@ -139,21 +153,6 @@ async def check(archive):
         await conn.run_sync(Base.metadata.create_all)
     async with async_sessionmaker(engine, expire_on_commit=False)() as db:
         await run_all_seeds(db)
-        with tempfile.TemporaryDirectory() as work:
-            root = PluginInstallService._extract_zip(data, work)
-            manifest = json.loads((root / "plugin.json").read_text())
-            db.add(InstalledPlugin(**{key: manifest[key] for key in
-                ("name", "plugin_key", "page_url", "plugin_type", "version", "capabilities")}))
-            await db.flush()
-            with patch("app.services.plugin_service.PLUGINS_DIR", root.parent):
-                for surface, mode, expected in [
-                    ("filaments.editor", "edit", ["quick-editor"]),
-                    ("filaments.editor", "create", []),
-                    ("filaments.selection", None, ["quick-selection"]),
-                ]:
-                    items = await discover_ui_launchers(db, surface, mode)
-                    assert [item.launcher_id for item in items] == expected
-            print("Native FilaMan launcher discovery OK")
         manufacturer = Manufacturer(name="Label Lab")
         db.add(manufacturer)
         await db.flush()
