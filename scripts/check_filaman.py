@@ -1,5 +1,6 @@
 """Optional smoke test against an adjacent FilaMan checkout. No network or printer."""
 import asyncio
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -15,6 +16,8 @@ from app.api.v1.devices import register_device
 from app.core import middleware
 from app.core.security import Principal
 from app.models.user import User, UserApiKey
+from app.models.plugin import InstalledPlugin
+from app.services.plugin_ui_launchers import discover_ui_launchers
 from app.models.label_preset import LabelPreset, label_preset_name_key
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -136,6 +139,21 @@ async def check(archive):
         await conn.run_sync(Base.metadata.create_all)
     async with async_sessionmaker(engine, expire_on_commit=False)() as db:
         await run_all_seeds(db)
+        with tempfile.TemporaryDirectory() as work:
+            root = PluginInstallService._extract_zip(data, work)
+            manifest = json.loads((root / "plugin.json").read_text())
+            db.add(InstalledPlugin(**{key: manifest[key] for key in
+                ("name", "plugin_key", "page_url", "plugin_type", "version", "capabilities")}))
+            await db.flush()
+            with patch("app.services.plugin_service.PLUGINS_DIR", root.parent):
+                for surface, mode, expected in [
+                    ("filaments.editor", "edit", ["quick-editor"]),
+                    ("filaments.editor", "create", []),
+                    ("filaments.selection", None, ["quick-selection"]),
+                ]:
+                    items = await discover_ui_launchers(db, surface, mode)
+                    assert [item.launcher_id for item in items] == expected
+            print("Native FilaMan launcher discovery OK")
         manufacturer = Manufacturer(name="Label Lab")
         db.add(manufacturer)
         await db.flush()

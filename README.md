@@ -16,7 +16,7 @@ The integration test uses FilaMan 3.14.2 on macOS. The plugin calls the FilaMan 
 
 1. Download the plugin ZIP from a release or the `label-printer-build` GitHub Actions artifact. For Actions, extract the outer archive once. Keep the inner `label-printer-<version>.zip` intact.
 2. Upload the plugin ZIP in FilaMan’s plugin manager and activate **Label Printer**.
-3. Open **Label Printer** in the navigation menu or visit `/plugin-page/label-printer`.
+3. Open **Label Printer** in the navigation menu or visit `/plugin-page/label_printer`.
 
 ## Print your first label
 
@@ -40,6 +40,14 @@ The integration test uses FilaMan 3.14.2 on macOS. The plugin calls the FilaMan 
 Printing uses the values currently shown in the form. Saved settings are shared by authorized users in `plugin_state/label_printer.json` under FilaMan’s data directory. If the label changes after previewing, reload the preview before printing.
 
 Each confirmation sends one job. Clients may explicitly request one label through the API. There is no server-side subscription to spool creation, background queue or automatic retry. If the connection drops during printing, check the printer before trying again. When reporting an issue, include the roll number, firmware version, status and print head codes. Remove private QR data from any photos.
+
+## Quick print from FilaMan
+
+Save the printer settings before using Quick print. In FilaMan, edit an existing filament and click the printer icon. The native panel docks on the right when space permits. On narrower screens it opens as a dialog. To print from several filaments, select them in the filament library and use the printer action in the selection toolbar. FilaMan may put the action in its overflow menu.
+
+The panel shows the saved printer and roll, your current FilaMan spool template and the previews for matching non-archived spools. It uses saved spool data. Save edits before printing if you want them on the label. Changing the template here only affects this panel. A single spool is preselected. For multiple spools, check the previews you want. **Print** sends one label per checked spool immediately. Keep the panel open until it finishes. A failure stops the sequence. Check the printer before repeating a job with an uncertain result.
+
+FilaMan requires `filaments:update` to show these launchers. Quick print uses the existing signed-in administrator preview and print routes and requires `admin:plugins_manage` and `spools:read`. Device grants are separate. On upgrade, replace bookmarks to the old hyphenated page with `/plugin-view?p=label_printer`. Printer settings and grants keep their existing storage paths.
 
 ## Client printing API
 
@@ -131,15 +139,15 @@ python -m unittest discover -s tests -v
 python scripts/build_release.py
 ```
 
-Run `node tests/plugin-frame.cjs` with Chrome and `playwright-core` installed to exercise confirmation, cancellation and simulated printing inside the FilaMan iframe sandbox.
+Run `node tests/quick-frame.cjs` with the adjacent FilaMan frontend and its installed dependencies (including esbuild) to exercise the native launcher. Run `node tests/plugin-frame.cjs` with Chrome and `playwright-core` installed to exercise confirmation, cancellation and simulated printing inside the FilaMan iframe sandbox.
 
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.4.1.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.5.0.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.4.1`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.5.0`. The release job publishes the tested ZIP and checksum.
 
 ## References
 

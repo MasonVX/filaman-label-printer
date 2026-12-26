@@ -20,8 +20,8 @@ const assert = require('node:assert/strict');
     await page.route('**/*', async route => {
       const req = route.request(), path = new URL(req.url()).pathname;
       if (path === '/') return route.fulfill({contentType:'text/html', body:
-        '<iframe style="width:360px;height:740px" sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-downloads allow-popups-to-escape-sandbox" src="/plugin-page/label-printer"></iframe>'});
-      if (path === '/plugin-page/label-printer') return route.fulfill({path:'label_printer/page.html',contentType:'text/html'});
+        '<iframe style="width:360px;height:740px" sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-downloads allow-popups-to-escape-sandbox" src="/plugin-page/label_printer"></iframe>'});
+      if (path === '/plugin-page/label_printer') return route.fulfill({path:'label_printer/page.html',contentType:'text/html'});
       if (path.endsWith('/me')) return route.fulfill({json:{language:'de'}});
       if (path.endsWith('/access') && req.method() === 'GET') return route.fulfill({json:access});
       if (path.endsWith('/access') && req.method() === 'PUT') {
