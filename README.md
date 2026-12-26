@@ -8,7 +8,7 @@ Preview and print a single label from FilaMan on a **DYMO LabelWriter 550 Turbo 
 
 - A POSIX host such as the FilaMan Linux container. Spool previews require the FilaMan SVG label renderer. Samples work without it.
 - A printer reachable from the FilaMan server at a private IPv4 address. DYMO requires two-way RAW communication. Brother supports separate SNMP status checks. Use a trusted local network.
-- Plugin administration requires `admin:plugins_manage`. Spool labels also require `spools:read`. Clients can use the printing API with an explicit plugin grant and `spools:read`.
+- Plugin administration requires `admin:plugins_manage`. Admin spool previews and printing also require `spools:read`. The client printing API requires a separate grant for each identity.
 
 The integration test uses FilaMan 3.14.2 on macOS. The plugin calls the FilaMan renderer directly, so check the spool preview after upgrading FilaMan.
 
@@ -45,7 +45,7 @@ Each confirmation sends one job. Clients may explicitly request one label throug
 
 Label Printer exposes a client API independently of FilaScan. FilaMan users, API keys and devices can request one label when explicitly granted access. The caller decides when to request printing.
 
-In the plugin page, configure the printer and use the client access section to grant an active identity access to specific spool templates. The administrator sharing a saved preset must own it and retain the required permissions. The built-in Default template can also be granted. Choose a default from the allowed templates. A grant never gives the client plugin administration rights. The identity still needs `spools:read`. Revoking a grant prevents further requests.
+In the plugin page, configure the printer and use the client access section to grant an active identity access to specific spool templates. The administrator sharing a saved preset must own it and retain the required permissions. The built-in Default template can also be granted. Choose a default from the allowed templates. A grant never gives the client plugin administration rights. Registered devices with no assigned scope list can use their native device token and an explicit plugin grant. Users, API keys and devices with an explicit scope list still need `spools:read`. An empty list denies access. The grant applies only to the three client printing routes. Revoking a grant prevents further requests.
 
 For devices use `Authorization: Device <token>`. Other clients use FilaMan's native session or API key authentication. Keep tokens out of logs and browser code. Use a scoped API key for external applications. The plugin uses its own saved printer configuration and does not accept a network address or raw printer commands from clients.
 
@@ -136,10 +136,10 @@ Run `node tests/plugin-frame.cjs` with Chrome and `playwright-core` installed to
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.4.0.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.4.1.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.4.0`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.4.1`. The release job publishes the tested ZIP and checksum.
 
 ## References
 

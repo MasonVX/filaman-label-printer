@@ -10,7 +10,7 @@ from tempfile import NamedTemporaryFile
 from types import SimpleNamespace
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Response, Header, Request, Query
+from fastapi import APIRouter, Depends, HTTPException, Response, Header, Request, Query
 from starlette.concurrency import run_in_threadpool
 from PIL import Image, ImageOps
 from pydantic import UUID4, BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -188,8 +188,18 @@ class PrintRequest(BaseModel):
     request_id: UUID4
 
 
+async def client_principal(request: Request, db: DBSession):
+    # FilaMan registration leaves device scopes unset. As in FilaMan's tag
+    # reader API, accept this native device principal only on client routes.
+    # Each route still requires a separate identity-bound grant via authorize().
+    principal = getattr(request.state, "principal", None)
+    if principal and principal.auth_type == "device" and principal.scopes is None:
+        return principal
+    return await RequirePermission("spools:read").dependency(request=request, db=db)
+
+
 @router.get("/capabilities")
-async def capabilities(db: DBSession, response: Response, principal=RequirePermission("spools:read")):
+async def capabilities(db: DBSession, response: Response, principal=Depends(client_principal)):
     response.headers["Cache-Control"] = "no-store"
     _, grant = await access.authorize(STATE, db, principal)
     available = await access.allowed(db, grant)
@@ -232,7 +242,7 @@ def bounded_dispatch(deadline, settings, image=None):
 
 
 @router.get("/status")
-async def live_status(db: DBSession, response: Response, principal=RequirePermission("spools:read")):
+async def live_status(db: DBSession, response: Response, principal=Depends(client_principal)):
     response.headers["Cache-Control"] = "no-store"
 
     def result(status, reason=None):
@@ -292,7 +302,7 @@ async def prepare(job, request, db, principal, grant, settings):
 
 @router.post("/print-spool")
 async def print_spool(job: PrintRequest, request: Request, db: DBSession,
-                      principal=RequirePermission("spools:read")):
+                      principal=Depends(client_principal)):
     deadline = time.monotonic() + 35
 
     def result(outcome, reason):

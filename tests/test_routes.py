@@ -14,7 +14,7 @@ from PIL import Image
 
 
 def permission(scope):
-    def check(request: Request):
+    async def check(request: Request, db=None):
         if scope not in request.headers.get("scopes", "").split():
             raise HTTPException(403)
         return "user"
@@ -316,3 +316,19 @@ class Routes(unittest.TestCase):
             self.assertEqual(first.result().json()["outcome"], "sent_unconfirmed")
         self.assertEqual(self.submit(request_id=other).json(), blocked)
         self.run_driver.assert_called_once()
+
+    def test_only_devices_without_a_scope_list_use_plugin_grant_alone(self):
+        import asyncio
+        from types import SimpleNamespace
+        request = Request({"type": "http", "headers": []})
+        for kind, scopes in [("device", []), ("device", ["other"]), ("session", None), ("api_key", None)]:
+            request.state.principal = SimpleNamespace(auth_type=kind, scopes=scopes)
+            with self.assertRaises(HTTPException) as denied:
+                asyncio.run(self.api.client_principal(request, None))
+            self.assertEqual(denied.exception.status_code, 403)
+        request.state.principal = SimpleNamespace(auth_type="device", scopes=None, device_id=42, api_key_id=None, user_id=None)
+        principal = asyncio.run(self.api.client_principal(request, None))
+        self.assertIs(principal, request.state.principal)
+        with self.assertRaises(HTTPException) as denied:
+            asyncio.run(self.api.access.authorize(self.api.STATE, None, principal))
+        self.assertEqual(denied.exception.status_code, 403)

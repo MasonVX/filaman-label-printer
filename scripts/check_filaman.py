@@ -10,9 +10,11 @@ from unittest.mock import patch
 from fastapi import Request, FastAPI
 from httpx import ASGITransport, AsyncClient
 from app.api.deps import get_db
+from app.api.v1.admin import create_device, DeviceCreate
+from app.api.v1.devices import register_device
+from app.core import middleware
 from app.core.security import Principal
 from app.models.user import User, UserApiKey
-from app.models.device import Device
 from app.models.label_preset import LabelPreset, label_preset_name_key
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -28,9 +30,12 @@ from label_printer import router as plugin
 
 async def check_clients(db, spool_id):
     owner = User(email="owner@example.test", is_superadmin=True)
-    scanner = Device(name="Scanner", device_type="scanner", token_hash="fixture", scopes=["spools:read"])
-    db.add_all([owner, scanner])
-    await db.flush()
+    db.add(owner)
+    await db.commit()
+    user = Principal("session", user_id=owner.id, is_superadmin=True)
+    scanner = await create_device(DeviceCreate(name="Scanner", device_type="scanner"), db, user)
+    registration = await register_device(db, scanner["device_code"])
+    token = "Device " + registration["token"]
     key = UserApiKey(user_id=owner.id, name="Lab", key_hash="fixture", scopes=["spools:read"])
     preset = LabelPreset(user_id=owner.id, preset_type="spool", name="Lab",
         name_key=label_preset_name_key("Lab"), data={"version": 2, "design": {"version": 2,
@@ -39,8 +44,7 @@ async def check_clients(db, spool_id):
                       "template": "{filament.raw_material_weight_g}"}]}})
     db.add_all([key, preset])
     await db.commit()
-    user = Principal("session", user_id=owner.id, is_superadmin=True)
-    device = Principal("device", device_id=scanner.id, scopes=scanner.scopes)
+    device = Principal("device", device_id=scanner["id"], scopes=None)
     api_key = Principal("api_key", api_key_id=key.id, user_id=owner.id, scopes=key.scopes, is_superadmin=True)
     app = FastAPI()
     app.include_router(plugin.router)
@@ -48,21 +52,25 @@ async def check_clients(db, spool_id):
 
     @app.middleware("http")
     async def principal_fixture(request, call_next):
-        request.state.principal = current
+        if not request.headers.get("authorization"):
+            request.state.principal = current
         return await call_next(request)
 
+    app.add_middleware(middleware.AuthMiddleware)
     current = None
-    with tempfile.TemporaryDirectory() as work, patch.object(plugin, "STATE", Path(work)/"test.json"), \
+    with patch.object(middleware, "async_session_maker", async_sessionmaker(db.bind, expire_on_commit=False)), \
+            tempfile.TemporaryDirectory() as work, patch.object(plugin, "STATE", Path(work)/"test.json"), \
             patch.object(plugin.dymo, "run", return_value={"ready": True}) as driver:
         async with AsyncClient(transport=ASGITransport(app=app),
                                base_url="http://example.test/label-printer/") as client:
             assert (await client.get("capabilities")).status_code == 401
-            current = device
+            client.headers["authorization"] = token
             assert (await client.get("capabilities")).status_code == 403
             assert (await client.get("access")).status_code == 403
+            client.headers.pop("authorization")
             current = user
             listing = (await client.get("access")).json()
-            subject = f"device:{scanner.id}"
+            subject = f"device:{device.device_id}"
             template = f"preset:{preset.id}"
             assert subject in {row["id"] for row in listing["identities"]}
             grant = dict(identity=subject, template_ids=["default", template], default_template_id=template)
@@ -70,8 +78,13 @@ async def check_clients(db, spool_id):
             assert (await client.put("access", json=dict(grant, identity=f"api_key:{key.id}"))).status_code == 200
             assert (await client.put("config", json=dict(ip="192.168.10.8", port=9100,
                     model="550t", roll="99012"))).status_code == 200
-            current = device
-            assert (await client.get("capabilities")).json()["default_template_id"] == template
+            current = None
+            client.headers["authorization"] = token
+            caps = await client.get("capabilities")
+            assert caps.status_code == 200, (caps.status_code, caps.text)
+            assert caps.json()["default_template_id"] == template
+            assert (await client.get("config")).status_code == 403
+            assert (await client.get("access")).status_code == 403
             driver.assert_not_called()
             job = dict(spool_id=spool_id, template_id=template, request_id=str(uuid4()))
             response = await client.post("print-spool", json=job)
@@ -79,9 +92,12 @@ async def check_clients(db, spool_id):
             assert driver.call_args.kwargs["image"].getextrema() == (0, 255)
             assert (await client.post("print-spool", json=job)).json() == response.json()
             driver.assert_called_once()
+            assert (await client.get("status")).json()["status"] == "ready"
+            driver.reset_mock()
+            client.headers.pop("authorization")
             current = api_key
             assert (await client.post("print-spool", json=dict(job, template_id="default"))).status_code == 200
-            assert driver.call_count == 2
+            assert driver.call_count == 1
             current = device
             device.scopes = []
             assert (await client.get("status")).status_code == 403
@@ -98,9 +114,11 @@ async def check_clients(db, spool_id):
             await db.commit()
             current = user
             assert (await client.delete("access/" + subject)).status_code == 200
-            current = device
+            current = None
+            client.headers["authorization"] = token
+            assert (await client.get("capabilities")).status_code == 403
             assert (await client.post("print-spool", json=job)).status_code == 403
-            assert driver.call_count == 2
+            assert driver.call_count == 1
     print("Client grants, renderer, permissions and deduplication OK")
 
 

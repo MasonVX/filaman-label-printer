@@ -4,7 +4,7 @@ The Label Printer API provides a shared interface for FilaMan clients. The plugi
 
 ## Ownership and access
 
-The plugin owns printer configuration, stock, template permissions, rendering, driver selection, status checks and serialized dispatch. Plugin administrators grant access to specific identities and spool templates. The caller also needs `spools:read`. Saved presets must belong to the administrator who shares them, who must retain the required permissions. Devices use FilaMan device tokens. Never store a personal API key on a scanner.
+The plugin owns printer configuration, stock, template permissions, rendering, driver selection, status checks and serialized dispatch. Plugin administrators grant access to specific identities and spool templates. Registered devices with no assigned scope list can use their native device token and an explicit plugin grant. Users, API keys and devices with an explicit scope list still need `spools:read`. An empty list denies access. The grant applies only to the three client printing routes. Saved presets must belong to the administrator who shares them, who must retain the required permissions. Devices use FilaMan device tokens. Never store a personal API key on a scanner.
 
 ## API v1
 
