@@ -18,6 +18,10 @@ The integration test uses FilaMan 3.14.2 on macOS. The plugin calls the FilaMan 
 2. Upload the plugin ZIP in FilaMan’s plugin manager and activate **Label Printer**.
 3. Open **Label Printer** in the navigation menu or visit `/plugin-page/label-printer`.
 
+In **Settings**, enter an optional printer name (up to 80 characters). Quick print, the print confirmation and client capabilities use this name. Leave it empty to use the driver name.
+
+When no client grants exist, a notice below the page title links to **Client printing access**. Direct printing in the plugin remains available to authorized administrators.
+
 ## Find a printer via IPP
 
 Open **Settings → Find printers**. New configurations default to **Generic (IPP)** on port 631. The dedicated DYMO driver hides IPP discovery. Enter the DYMO address manually or switch to **Generic (IPP)** to search for another printer. When the browser URL contains a private IPv4 address, the dialog suggests addresses 1 to 254 in the same /24. Check the range before starting. This is a suggestion based on the URL, not a detected network mask. For hostnames and public URLs both fields start empty.
@@ -36,7 +40,7 @@ Select a result to inspect its model, state, resolutions, media and document for
 
 Before each job the driver checks for an idle printer accepting jobs, a matching advertised media size and a compatible document format. It uses monochrome PWG Raster (sGray 8-bit or black 1-bit, 300 or 600 dpi) or direct PDF when advertised and no compatible raster format is available. If loaded media is unavailable, check the stock manually. Printers requiring authentication or only accepting URF are unsupported.
 
-Each request submits one IPP Print-Job. The returned job ID confirms acceptance. Physical completion is unverified. A lost response after submission leaves the outcome unknown. The plugin does not retry or maintain an offline queue.
+Each request submits one IPP Print-Job. After acceptance, the plugin checks the same job ID with Get-Job-Attributes every 500 ms for up to 20 seconds within the remaining request budget. Only an explicit successful completion counts as confirmed. Missing status, warnings, errors or a timeout after acceptance keep the job unconfirmed. Check the printer before printing again. If the initial Print-Job response is lost, the outcome remains unknown. The plugin does not retry or maintain an offline queue.
 
 ## Dedicated RAW drivers
 
@@ -164,10 +168,10 @@ Run `node tests/quick-frame.cjs` to exercise spool search, preview and printing 
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.7.0.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.7.1.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.7.0`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.7.1`. The release job publishes the tested ZIP and checksum.
 
 ## References
 

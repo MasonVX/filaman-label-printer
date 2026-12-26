@@ -31,7 +31,7 @@ const assert = require('node:assert/strict');
       requests.push({path, query:url.searchParams, method:req.method()});
       if (path === '/api/v1/me') return route.fulfill({json:{language:'de'}});
       if (path === '/api/v1/label-printer/config') return route.fulfill({json:{
-        model:'ql720nw',ip:'192.168.10.8',port:9100,roll:'DK-22205',snmp:true,raw_only:false}});
+        printer_name:'Werkstatt',model:'ql720nw',ip:'192.168.10.8',port:9100,roll:'DK-22205',snmp:true,raw_only:false}});
       if (path === '/api/v1/labels/presets') return route.fulfill({json:[
         {id:12,name:'Small',selected:true,width_mm:60,height_mm:40},
         {id:13,name:'Large',selected:false,width_mm:80,height_mm:50}]});
@@ -213,7 +213,9 @@ const assert = require('node:assert/strict');
       assert.equal(job.preview,'preview-'+job.id+'-13');
       assert.equal(job.config.roll,'DK-22205');
     }
-    await el('openSettings').click();
+    assert.equal(await el('quickPrinter').textContent(),'Werkstatt');
+    await el('grantNotice').waitFor();
+    await el('manageGrants').click();
     await el('setup').waitFor({state:'visible'});
     await el('openQuick').click();
     await checks.first().waitFor({state:'visible'});

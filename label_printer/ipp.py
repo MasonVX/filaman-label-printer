@@ -89,7 +89,7 @@ def query(uri):
 
 
 def parse(data, job=False):
-    """Read only flat printer attributes, ignoring unsupported value types."""
+    """Read flat printer or job attributes, ignoring unsupported value types."""
     if len(data) < 9 or data[0] not in (1, 2) or data[2] or data[4:8] != b"\0\0\0\1":
         raise ValueError
     pos = 8
@@ -102,7 +102,7 @@ def parse(data, job=False):
             raise ValueError
         return data[pos-size:pos]
 
-    attrs = {"job-id": []} if job else {key: [] for key in ATTRIBUTES}
+    attrs = {"job-id": [], "job-state": [], "job-state-reasons": []} if job else {key: [] for key in ATTRIBUTES}
     group, name = None, ""
     while pos < len(data):
         tag = data[pos]
@@ -120,11 +120,13 @@ def parse(data, job=False):
             continue
         if tag == 0x21 and name == "job-id" and len(raw) == 4:
             attrs[name].append(int.from_bytes(raw, "big"))
+        elif job and tag == 0x44 and name == "job-state-reasons":
+            attrs[name].append(raw.decode(errors="replace"))
         elif tag == 0x22 and name == "printer-is-accepting-jobs" and len(raw) == 1:
             attrs[name].append(bool(raw[0]))
         elif tag in (0x41, 0x42, 0x44, 0x49) and not job and name not in ("printer-state", "printer-is-accepting-jobs"):
             attrs[name].append(raw.decode(errors="replace"))
-        elif tag == 0x23 and name in ("printer-state", "operations-supported") and len(raw) == 4:
+        elif tag == 0x23 and name in ("printer-state", "operations-supported", "job-state") and len(raw) == 4:
             attrs[name].append(int.from_bytes(raw, "big"))
         elif tag == 0x32 and name.endswith("resolution-supported") and len(raw) == 9:
             x, y, unit = struct.unpack(">IIB", raw)

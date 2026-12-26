@@ -68,9 +68,9 @@ const assert = require('node:assert/strict');
       if (path.endsWith('/print')) {
         jobs.push([path, req.postDataJSON().snmp, req.headers()['x-preview-id']]);
         if (req.postDataJSON().model === 'ipp') {
-          assert.deepEqual(req.postDataJSON(), {ip:'192.168.10.17',model:'ipp',port:631,roll:'Letter',
+          assert.deepEqual(req.postDataJSON(), {printer_name:'Büro',ip:'192.168.10.17',model:'ipp',port:631,roll:'Letter',
             ipp_uri:'ipp://laser.local:631/ipp/print',snmp:false,raw_only:false});
-          return route.fulfill({json:{job:117,confirmed:false}});
+          return route.fulfill({json:{job:117,confirmed:true}});
         }
         if (req.postDataJSON().model === '550t') return route.fulfill({json:{job:112}});
         if (blocked) return route.fulfill({status:502,json:{detail:{code:'roll_mismatch',diagnostics:{
@@ -127,6 +127,7 @@ const assert = require('node:assert/strict');
     await f.getByText(/#112/).waitFor();
     assert.deepEqual(jobs[4], ['/api/v1/label-printer/spool/7/print',false,'id7']);
     assert.equal(jobs.length,5);
+    assert(await el('grantNotice').isHidden());
     await el('accessIdentity').selectOption('device:1');
     await el('accessTemplates').getByLabel('Blue').check();
     await el('accessDefault').selectOption('preset:7');
@@ -144,6 +145,11 @@ const assert = require('node:assert/strict');
     await el('confirmRevoke').click();
     await f.getByText('Freigabe entzogen.').waitFor();
     assert.deepEqual(accessRequests[1],['DELETE','device:1']);
+    access.grants = [];
+    await el('refreshAccess').click();
+    await el('grantNotice').waitFor();
+    await el('saveAccess').click();
+    await el('grantNotice').waitFor({state:'hidden'});
     const previousSaves = saves;
     assert(await el('openDiscovery').isHidden());
     await el('model').selectOption('ipp');
@@ -192,10 +198,12 @@ const assert = require('node:assert/strict');
     assert.equal(await el('roll').inputValue(),'Letter');
     assert.equal(await el('port').inputValue(),'631');
     assert(await el('brotherOptions').isHidden());
+    await el('printerName').fill(' Büro ');
     await el('sample').click();
     await el('print').click();
+    await el('destination').getByText(/Büro/).waitFor();
     await el('confirmPrint').click();
-    await f.getByText(/#117/).waitFor();
+    await f.getByText(/Druck bestätigt #117/).waitFor();
     assert.equal(jobs.length,6);
     await page.route('**/label-printer/config', route => route.fulfill({body:'null',contentType:'application/json'}));
     await page.goto('http://test.local/');

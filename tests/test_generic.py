@@ -82,3 +82,41 @@ class GenericPrinter(unittest.TestCase):
         self.assertEqual(fmt, (generic.PWG, 600, "black_1"))
         doc = generic.document(generic.sample("4x6"), "4x6", "na_index-4x6_4x6in", *fmt)
         self.assertEqual(struct.unpack_from(">II", doc, 376), (2400, 3600))
+
+    @staticmethod
+    def job_response(state, reason, job=23):
+        return (bytes.fromhex("010100000000000102")
+                + ipp.field(0x21, b"job-id", struct.pack(">I", job))
+                + ipp.field(0x23, b"job-state", struct.pack(">I", state))
+                + ipp.field(0x44, b"job-state-reasons", reason.encode()) + b"\x03")
+
+    def test_follow_one_job_until_confirmed(self):
+        self.attrs["operations-supported"].append(9)
+        self.send.side_effect = [self.send.return_value, self.job_response(5, "job-printing"),
+                                 self.job_response(9, "job-completed-successfully")]
+        with patch("asyncio.sleep") as sleep:
+            self.assertEqual(generic.run(self.cfg, True), dict(job=23, confirmed=True))
+        self.assertEqual([call.args for call in sleep.await_args_list], [(0.5,), (0.5,)])
+        requests = [call.args[-1] for call in self.send.await_args_list]
+        self.assertEqual([data[3] for data in requests], [2, 9, 9])
+        self.assertIn(ipp.field(0x21, b"job-id", struct.pack(">I", 23)), requests[1])
+
+    def test_accepted_job_not_confirmed(self):
+        self.attrs["operations-supported"].append(9)
+        for response in (self.job_response(7, "job-canceled-by-user"),
+                         self.job_response(8, "aborted-by-system"),
+                         self.job_response(9, "job-completed-with-errors"),
+                         self.job_response(9, "job-completed-with-warnings"),
+                         self.job_response(9, "job-completed-successfully", 24),
+                         httpx.ReadTimeout("expired"), b"invalid"):
+            with self.subTest(response=response), patch("asyncio.sleep"):
+                self.send.reset_mock()
+                self.send.side_effect = [self.send.return_value, response]
+                self.assertEqual(generic.run(self.cfg, True), dict(job=23, confirmed=False))
+                self.assertEqual(self.send.await_count, 2)
+
+    def test_confirmation_respects_deadline(self):
+        self.attrs["operations-supported"].append(9)
+        with patch.object(generic, "remaining_timeout", side_effect=[6, 15, 0.1]):
+            self.assertEqual(generic.run(self.cfg, True), dict(job=23, confirmed=False))
+        self.send.assert_awaited_once()

@@ -116,6 +116,36 @@ def print_job(uri, fmt, media, data):
             + ipp.field(0x21, b"copies", struct.pack(">I", 1)) + b"\x03" + data)
 
 
+def job_query(uri, job):
+    return (ipp.operation(uri, 9)
+            + ipp.field(0x21, b"job-id", struct.pack(">I", job))
+            + ipp.field(0x44, b"requested-attributes", b"job-id")
+            + ipp.field(0x44, b"", b"job-state")
+            + ipp.field(0x44, b"", b"job-state-reasons") + b"\x03")
+
+
+async def confirm_job(client, target, info, reply, job):
+    """A failed status lookup must never cause a second Print-Job."""
+    operations = info["attributes"]["operations-supported"]
+    payload = job_query(info["uri"], job)
+    try:
+        # Leave time for the client API to persist the accepted job outcome.
+        async with asyncio.timeout(remaining_timeout(20.5) - 0.5):
+            while reply["job-id"] == [job]:
+                state = reply["job-state"]
+                if state == [9]:
+                    reasons = set(reply["job-state-reasons"])
+                    return reasons in ({"job-completed-successfully"}, {"completed-successfully"})
+                if state in ([7], [8]) or (operations and 9 not in operations):
+                    return False
+                await asyncio.sleep(0.5)
+                response = await ipp.exchange(client, *target, payload)
+                reply = ipp.parse(response, job=True)
+    except (TimeoutError, httpx.HTTPError, OSError, ValueError):
+        pass
+    return False
+
+
 async def execute(config, printing, image):
     ip = str(config.ip)
     scheme, host, _, path = ipp.endpoint(config.ipp_uri or ip)
@@ -147,8 +177,12 @@ async def execute(config, printing, image):
             response = await asyncio.wait_for(ipp.exchange(client, *target, payload), timeout)
             if response[:1] in (b"\x01", b"\x02") and response[2:3] in (b"\x04", b"\x05") and response[4:8] == b"\0\0\0\1":
                 raise PrinterError("ippRejected")
-            job = ipp.parse(response, job=True)["job-id"][0]
-            return dict(job=job, confirmed=False)
+            reply = ipp.parse(response, job=True)
+            if len(reply["job-id"]) != 1 or not 0 < reply["job-id"][0] <= 0x7fffffff:
+                raise ValueError
+            job = reply["job-id"][0]
+            confirmed = await confirm_job(client, target, info, reply, job)
+            return dict(job=job, confirmed=confirmed)
     except (TimeoutError, httpx.TimeoutException) as exc:
         raise PrinterError("timeout", uncertain=started) from exc
     except (httpx.HTTPError, OSError, ValueError) as exc:

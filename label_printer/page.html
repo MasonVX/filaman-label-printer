@@ -67,6 +67,9 @@ summary {cursor:pointer; color:var(--accent)}
 pre {font:13px/1.6 monospace; white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; background:var(--field); border-radius:10px}
 output:empty { margin:0 }
 .error { color:var(--error) }
+#grantNotice { margin:16px 0; padding:14px 16px; border:1px solid #d99a37; border-left-width:5px; background:#e9a72c18; border-radius:12px; overflow-wrap:anywhere }
+#grantNotice strong { display:block; margin-bottom:3px }
+#grantNotice button { margin-top:10px; font-size:14px; min-height:36px }
 #accessPanel { margin-top:18px }
 #accessPanel input[type=checkbox] { width:auto; min-height:0; margin:0 8px 0 0; accent-color:var(--accent) }
 #accessTemplates label { display:flex; align-items:center; gap:4px; font-weight:400; margin:8px 0 }
@@ -115,6 +118,11 @@ output:empty { margin:0 }
   <a href="/admin/system" data-t="plugins"></a>
 </nav>
 <h1>Label Printer</h1>
+<aside id="grantNotice" hidden role="status">
+  <strong data-t="grantNoticeTitle"></strong>
+  <span data-t="grantNoticeText"></span><br>
+  <button id="manageGrants" data-t="manageGrants"></button>
+</aside>
 <div class="tabs" id="switcher">
   <button id="openQuick" aria-pressed="true" aria-controls="quick" data-t="quickTitle"></button>
   <button id="openSettings" aria-pressed="false" aria-controls="adminView" data-t="settingsTab"></button>
@@ -145,6 +153,7 @@ output:empty { margin:0 }
 <main>
 <fieldset id="setup" disabled>
   <div class="row"><h2 data-t="printer"></h2><button id="openDiscovery" data-t="findPrinter" aria-haspopup="dialog"></button></div>
+  <label><span data-t="printerName"></span><input id="printerName" maxlength="80" autocomplete="off"></label>
   <label><span data-t="model"></span><select id="model"><option value="ipp" data-t="genericIpp"></option><option value="550t">DYMO LabelWriter 550 Turbo</option><option value="ql720nw">Brother QL-720NW</option></select></label>
   <div class="split">
     <label><span data-t="ip"></span><input id="ip" required maxlength="15" placeholder="192.168.1.50" inputmode="decimal" autocomplete="off"></label>
@@ -281,6 +290,11 @@ const strings = {
     "quickSetup": "Save a printer in Settings first.",
     "quickChanged": "Printer settings changed. Reopen Quick print.",
     "quickDenied": "Printing requires plugin administration and spool read permissions.",
+    "grantNoticeTitle": "No printing access granted yet",
+    "grantNoticeText": "FilaScan and other clients need a grant to print. You can still print directly in this plugin.",
+    "manageGrants": "Manage printing access",
+    "printerName": "Printer name (optional)",
+    "printConfirmed": "Print confirmed",
     "quickSent": "Sent",
     "quickCheck": "Check the printer before printing again.",
     "quickPreview": "Preview unavailable",
@@ -462,6 +476,11 @@ const strings = {
     "quickSetup": "Speichere zuerst einen Drucker unter Einstellungen.",
     "quickChanged": "Die Druckereinstellungen haben sich geändert. Öffne den Schnelldruck erneut.",
     "quickDenied": "Zum Drucken sind Plugin-Verwaltungsrechte und Leserechte für Spulen erforderlich.",
+    "grantNoticeTitle": "Noch keine Druckfreigaben erteilt",
+    "grantNoticeText": "FilaScan und andere Clients benötigen eine Freigabe zum Drucken. Direkt im Plugin kannst du bereits drucken.",
+    "manageGrants": "Druckfreigaben verwalten",
+    "printerName": "Druckername (optional)",
+    "printConfirmed": "Druck bestätigt",
     "quickSent": "Gesendet",
     "quickCheck": "Vor erneutem Drucken den Drucker prüfen.",
     "quickPreview": "Vorschau nicht verfügbar",
@@ -713,6 +732,7 @@ function updateMode() {
   $('status').textContent = t(($('model').value === 'ql720nw' && $('method').value === 'raw') ? 'tcpCheck' : 'status');
 }
 const settings = () => ({
+  ...($('printerName').value.trim() ? {printer_name:$('printerName').value.trim()} : {}),
   ...($('model').value === 'ipp' && $('ippUri').value.trim() ? {ipp_uri:$('ippUri').value.trim()} : {}),
   snmp: $('model').value === 'ql720nw' && $('method').value === 'snmp',
   raw_only: ($('model').value === 'ql720nw' && $('method').value === 'raw'),
@@ -1037,7 +1057,7 @@ $('print').onclick = () => {
   $('question').textContent = t(cfg.raw_only ? 'rawConfirm' : cfg.snmp ? 'snmpConfirm' : 'send');
   $('destination').textContent = [
     title+' · '+$('roll').selectedOptions[0].textContent,
-    $('model').selectedOptions[0].textContent+' · '+cfg.ip+':'+cfg.port,
+    (cfg.printer_name || $('model').selectedOptions[0].textContent)+' · '+cfg.ip+':'+cfg.port,
     cfg.model === 'ql720nw' ? $('method').selectedOptions[0].textContent : ''
   ].filter(Boolean).join('\n');
   $('actions').hidden = true;
@@ -1066,7 +1086,7 @@ $('confirmPrint').onclick = () => {
       show('result', note+' '+t('counter')+' '+job.counter_before+' → '+job.counter_after);
       return;
     }
-    show('result', t(job.confirmed === false ? 'unconfirmed' : 'sent') + (job.job ? ' #'+job.job : ''));
+    show('result', t(job.confirmed ? 'printConfirmed' : job.confirmed === false ? 'unconfirmed' : 'sent') + (job.job ? ' #'+job.job : ''));
   }, true);
 };
 let accessData = null;
@@ -1117,6 +1137,7 @@ function renderAccess(data, preferred) {
     if (template.id === 'default') template.name = t('standard');
   }
   accessData = data;
+  $('grantNotice').hidden = data.grants.length !== 0;
   revokeIdentity = null;
   $('revokeConfirm').hidden = true;
   $('accessIdentity').replaceChildren(...data.identities.map(item => new Option(item.name, item.id)));
@@ -1209,6 +1230,7 @@ async function init() {
     if (cfg) for (const id of ['model','ip','port']) $(id).value = cfg[id];
     updateRolls();
     if (cfg) $('roll').value = cfg.roll;
+    $('printerName').value = cfg?.printer_name || '';
     $('ippUri').value = cfg?.ipp_uri || '';
     $('method').value = cfg?.raw_only ? 'raw' : cfg?.model === 'ql720nw' && !cfg.snmp ? 'raster' : 'snmp';
     updateMode();
@@ -1377,7 +1399,7 @@ async function openQuick() {
     if (version !== queryVersion) return;
     if (!config) return message(t('quickSetup'), true);
     cfg = config;
-    $('quickPrinter').textContent = [...$('model').options].find(o => o.value === cfg.model).textContent;
+    $('quickPrinter').textContent = cfg.printer_name || [...$('model').options].find(o => o.value === cfg.model).textContent;
     $('quickStock').textContent = [cfg.roll,profiles[cfg.model][cfg.roll]+' mm',cfg.raw_only && t('quickRaw')].filter(Boolean).join(' · ');
     const presets = await request('/api/v1/labels/presets');
     if (version !== queryVersion) return;
@@ -1400,7 +1422,12 @@ $('openSettings').onclick = () => {
   $('openSettings').setAttribute('aria-pressed','true');
   if (!adminStarted) { adminStarted = true; init(); }
 };
+$('manageGrants').onclick = () => {
+  if ($('adminView').hidden) $('openSettings').click();
+  $('accessPanel').scrollIntoView({block:'start'});
+};
 function lockQuick(value) {
+  $('manageGrants').disabled = value;
   printing = search.disabled = preset.disabled = more.disabled = value;
   $('openSettings').disabled = $('openQuick').disabled = value;
   for (const c of cards.values()) c.check.disabled = value;
@@ -1427,10 +1454,10 @@ printButton.onclick = async () => {
       c.check.checked = false;
       c.token = null;
       c.note.className = '';
-      c.note.textContent = t('quickSent');
+      c.note.textContent = t(result.confirmed ? 'printConfirmed' : 'quickSent');
       confirmed &&= result.confirmed === true;
     }
-    message(t('quickSent')+' · '+chosen.length+(confirmed ? '' : ' · '+t('quickCheck')));
+    message(t(confirmed ? 'printConfirmed' : 'quickSent')+' · '+chosen.length+(confirmed ? '' : ' · '+t('quickCheck')));
   } catch (error) {
     if (sending && active) {
       active.note.className = 'error';
@@ -1447,7 +1474,12 @@ printButton.onclick = async () => {
 };
 request('/api/v1/me').catch(() => null).then(me => {
   if (me?.language) translate(me.language);
-  if (!$('quick').hidden) openQuick();
+  if (!$('quick').hidden) {
+    openQuick();
+    request(base+'/access').then(data => {
+      if (!adminStarted) $('grantNotice').hidden = data.grants.length !== 0;
+    }).catch(() => {}); // Unknown access state is not evidence of missing grants.
+  }
 });
 </script>
 </body>

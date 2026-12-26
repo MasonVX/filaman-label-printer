@@ -367,3 +367,13 @@ class Routes(unittest.TestCase):
         for override in [dict(roll="99010"), dict(ipp_uri="http://label.local"),
                          dict(port=9100), dict(snmp=True), dict(ipp_uri="ipp://127.0.0.1")]:
             self.assertEqual(self.client.put("config", json=cfg | override).status_code, 422)
+
+    def test_custom_printer_name(self):
+        self.setup_client()
+        self.client.headers["scopes"] = "admin:plugins_manage spools:read"
+        named = self.cfg | dict(printer_name="  Büro  Laser  ")
+        self.assertEqual(self.client.put("config", json=named).json()["printer_name"], "Büro Laser")
+        self.assertEqual(self.client.get("capabilities").json()["printer_name"], "Büro Laser")
+        self.assertEqual(self.client.put("config", json=named | dict(printer_name=" ")).json(), self.cfg)
+        self.assertEqual(self.client.get("capabilities").json()["printer_name"], "DYMO LabelWriter 550 Turbo")
+        self.assertEqual(self.client.put("config", json=named | dict(printer_name="x"*81)).status_code, 422)

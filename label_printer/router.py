@@ -37,9 +37,15 @@ class Settings(BaseModel):
     ip: IPv4Address
     port: int = Field(strict=True, ge=1, le=65535)
     roll: Roll
+    printer_name: str | None = Field(None, max_length=80)
     ipp_uri: str | None = Field(None, max_length=1024)
     snmp: bool = Field(False, strict=True)
     raw_only: bool = Field(False, strict=True)
+
+    @field_validator("printer_name")
+    @classmethod
+    def clean_name(cls, value):
+        return " ".join((value or "").split()) or None
 
     @model_validator(mode="after")
     def check_roll(self):
@@ -256,7 +262,7 @@ async def capabilities(db: DBSession, response: Response, principal=Depends(clie
     settings = config()
     names = {"550t": "DYMO LabelWriter 550 Turbo", "ql720nw": "Brother QL-720NW", "ipp": "IPP"}
     return dict(api_version=1, configured=settings is not None,
-                printer_name=names[settings.model] if settings else None,
+                printer_name=(settings.printer_name or names[settings.model]) if settings else None,
                 templates=access.options(available),
                 default_template_id=grant["default"] if grant["default"] in available else None)
 
