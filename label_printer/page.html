@@ -157,7 +157,7 @@ output:empty { margin:0 }
 <fieldset id="setup" disabled>
   <div class="row"><h2 data-t="printer"></h2><button id="openDiscovery" data-t="findPrinter" aria-haspopup="dialog"></button></div>
   <label><span data-t="printerName"></span><input id="printerName" maxlength="80" autocomplete="off"></label>
-  <label><span data-t="model"></span><select id="model"><option value="ipp" data-t="genericIpp"></option><option value="550t">DYMO LabelWriter 550 Turbo</option><option value="ql720nw">Brother QL-720NW</option></select></label>
+  <label><span data-t="model"></span><select id="model"><option value="ipp" data-t="genericIpp"></option><option value="ql720nw">Brother QL-720NW (RAW)</option><option value="550t">DYMO LabelWriter 550 Turbo (RAW)</option></select></label>
   <div class="split">
     <label><span data-t="ip"></span><input id="ip" required maxlength="15" placeholder="192.168.1.50" inputmode="decimal" autocomplete="off"></label>
     <label>Port<input type="number" id="port" required min="1" max="65535" value="631"></label>
@@ -321,7 +321,7 @@ const strings = {
     "rollHint": "Check the number against the loaded roll. Printing uses the settings shown, even before saving.",
     "findPrinter": "Find printers",
     "ippMediaMismatch": "The selected size is not reported as supported or loaded.",
-    "genericIpp": "Generic (IPP)",
+    "genericIpp": "Generic (IPP/IPPS)",
     "ippFormat": "No compatible IPP print format or resolution.",
     "ippRejected": "The printer rejected the IPP job.",
     "ippUriHint": "Optional. Leave blank for IPP at /ipp/print. The IP address and port above must match the printer.",
@@ -522,7 +522,7 @@ const strings = {
     "rollHint": "Vergleiche die Nummer mit der eingelegten Rolle. Der Druck verwendet die sichtbaren Einstellungen, auch vor dem Speichern.",
     "findPrinter": "Drucker suchen",
     "ippMediaMismatch": "Der Drucker meldet das gewählte Format nicht als unterstützt oder eingelegt.",
-    "genericIpp": "Generisch (IPP)",
+    "genericIpp": "Generisch (IPP/IPPS)",
     "ippFormat": "Kein kompatibles IPP-Druckformat oder keine passende Auflösung.",
     "ippRejected": "Der Drucker hat den IPP-Auftrag abgelehnt.",
     "ippUriHint": "Optional. Leer lassen für IPP über /ipp/print. IP-Adresse und Port oben müssen zum Drucker passen.",

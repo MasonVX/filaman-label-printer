@@ -24,13 +24,13 @@ When no client grants exist, a notice below the page title links to **Client pri
 
 ## Find a printer via IPP
 
-Open **Settings → Find printers**. New configurations default to **Generic (IPP)** on port 631. The dedicated DYMO driver hides IPP discovery. Enter the DYMO address manually or switch to **Generic (IPP)** to search for another printer. When the browser URL contains a private IPv4 address, the dialog suggests addresses 1 to 254 in the same /24. Check the range before starting. This is a suggestion based on the URL, not a detected network mask. For hostnames and public URLs both fields start empty.
+Open **Settings → Find printers**. New configurations default to **Generic (IPP/IPPS)** on port 631. The dedicated DYMO driver hides IPP discovery. Enter the DYMO address manually or switch to **Generic (IPP/IPPS)** to search for another printer. When the browser URL contains a private IPv4 address, the dialog suggests addresses 1 to 254 in the same /24. Check the range before starting. This is a suggestion based on the URL, not a detected network mask. For hostnames and public URLs both fields start empty.
 
 **Start search** runs Bonjour discovery for IPP and IPPS on the FilaMan server. If both range fields are filled, the server also requests IPP printer attributes from `ipp://<address>:631/ipp/print` at up to 256 private IPv4 addresses. This works without multicast if the container can reach the printers directly. Leave both fields empty for Bonjour alone. Results appear in batches. Stopping or closing the dialog prevents further batches. Up to 16 pending queries may finish.
 
 Select a result to inspect its model, state, resolutions, media and document formats. Some devices omit attributes. If a device is missing, expand **Enter an address manually** and try a private IPv4 address, a resolvable hostname or a full URI such as `ipps://label.local:631/ipp/print`. If the printer returns HTTP 426, discovery and manual inspection try IPPS on the same host, port and path. If inspection fails, check the resolved request URI, elapsed time and any HTTP or IPP status code shown in the dialog.
 
-**Apply** fills the form without saving. The dedicated Brother and DYMO drivers take priority for recognized models and use RAW port 9100. Other printers advertising PWG Raster or PDF are candidates for the generic driver. The plugin manager installs `zeroconf` for discovery.
+**Apply** fills the form without saving. The dedicated Brother and DYMO drivers take priority for recognized models and use RAW port 9100. After explicit certificate approval, the plugin keeps IPPS and requires a compatible generic format. Other printers advertising PWG Raster or PDF are candidates for the generic driver. The plugin manager installs `zeroconf` for discovery.
 
 ## Self-signed IPPS certificates
 
@@ -44,7 +44,7 @@ For this endpoint the exact certificate fingerprint replaces the usual CA and ho
 
 ## Generic IPP printing
 
-1. Select the printer in **Find printers** and click **Apply**. Alternatively choose **Generic (IPP)**, enter a private IPv4 address and set the port (usually 631). The optional URI defaults to `ipp://<address>:<port>/ipp/print`. For IPPS, keep the certificate hostname in the URI. The connection uses the configured IPv4 address.
+1. Select the printer in **Find printers** and click **Apply**. Alternatively choose **Generic (IPP/IPPS)**, enter a private IPv4 address and set the port (usually 631). The optional URI defaults to `ipp://<address>:<port>/ipp/print`. For IPPS, keep the certificate hostname in the URI. The connection uses the configured IPv4 address.
 2. Check the selected size. When the printer reports loaded media, the plugin prefers a matching profile. A4 and US Letter print one 100 × 62 mm label per sheet with a 10 mm offset from the upper left. The preview shows only the label. For 4 × 6 inch, 62 × 100 mm and 29 × 90 mm stock the label rotates to fit the page.
 3. Choose **Check status** and print one sample before saving. Quick print and authorized API clients use the saved configuration.
 
@@ -54,7 +54,7 @@ Each request submits one IPP Print-Job. After acceptance, the plugin checks the 
 
 ## Dedicated RAW drivers
 
-1. Open **Settings** and select the DYMO LabelWriter 550 Turbo or Brother QL-720NW. Enter the printer’s IP address and RAW port. The default is `9100`. Check the port against your existing printer queue.
+1. Open **Settings** and select **DYMO LabelWriter 550 Turbo (RAW)** or **Brother QL-720NW (RAW)**. Enter the printer’s IP address and RAW port. The default is `9100`. Check the port against your existing printer queue.
 2. Select the roll that matches the package number and save the settings. Verify the DYMO roll number manually. For Brother, select a status method and verify the roll type and length manually. The printer cuts each label automatically.
 
 | Roll | Width × length |

@@ -200,6 +200,9 @@ const assert = require('node:assert/strict');
     assert.equal(await el('model').inputValue(), 'ipp');
     await el('applyPrinter').click();
     assert.equal(await el('model').inputValue(), 'ql720nw');
+    assert.equal(await el('model').locator('option:checked').textContent(),'Brother QL-720NW (RAW)');
+    assert.deepEqual(await el('model').locator('option').allTextContents(),
+      ['Generisch (IPP/IPPS)','Brother QL-720NW (RAW)','DYMO LabelWriter 550 Turbo (RAW)']);
     assert.equal(await el('ip').inputValue(), '192.168.10.11');
     assert.equal(await el('port').inputValue(), '9100');
     assert.equal(saves,previousSaves);
