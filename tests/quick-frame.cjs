@@ -14,6 +14,9 @@ const assert = require('node:assert/strict');
     const page = await browser.newPage({viewport:{width:560,height:800}});
     page.setDefaultTimeout(6000);
     const requests = [], jobs = [], errors = [];
+    let heldPreview, releasePreview;
+    let rendering = false, collisions = 0, busyReplies = 0;
+    const rendered = [];
     let releasePrint, printStarted, failId = null, holdId = null;
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', async route => {
@@ -40,9 +43,22 @@ const assert = require('node:assert/strict');
         return route.fulfill({json:{items:filtered.slice(start,start+size),total:filtered.length}});
       }
       const preview = path.match(/^\/api\/v1\/label-printer\/spool\/(\d+)\/preview$/);
-      if (preview) return route.fulfill({contentType:'image/svg+xml',
-        headers:{'X-Preview-Id':'preview-'+preview[1]+'-'+(url.searchParams.get('preset_id') || 'selected')},
-        body:'<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><rect width="300" height="100" fill="white"/></svg>'});
+      if (preview) {
+        const id = Number(preview[1]);
+        rendered.push([id, url.searchParams.get('preset_id')]);
+        if (rendering || busyReplies > 0) {
+          if (rendering) collisions++;
+          else busyReplies--;
+          return route.fulfill({status:503,headers:{'Retry-After':'1'},json:{detail:'Label renderer is busy'}});
+        }
+        rendering = true;
+        if (heldPreview) await heldPreview;
+        else await new Promise(resolve => setTimeout(resolve, 70));
+        rendering = false;
+        return route.fulfill({contentType:'image/svg+xml',
+          headers:{'X-Preview-Id':'preview-'+id+'-'+(url.searchParams.get('preset_id') || 'selected')},
+          body:'<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><rect width="300" height="100" fill="white"/></svg>'});
+      }
       const print = path.match(/^\/api\/v1\/label-printer\/spool\/(\d+)\/print$/);
       if (print && req.method() === 'POST') {
         const id = Number(print[1]);
@@ -77,6 +93,56 @@ const assert = require('node:assert/strict');
     assert.equal(await el('quickPreviews').locator('img').count(),0);
     assert.equal(await el('setup').isVisible(),false);
     assert.deepEqual(jobs,[]);
+
+    // A real FilaMan server grants only one renderer slot, even across workers.
+    const ready = () => frame.locator('#quickPrint:enabled').waitFor();
+    await checks.evaluateAll(rows => rows.slice(0,5).forEach(row => row.click()));
+    await el('quickPreviews').locator('img').first().waitFor({state:'visible'});
+    assert.equal(collisions, 0, 'Parallel requests competed for the renderer');
+    await ready();
+    assert.equal(await frame.locator('#quickPreviews img:visible').count(),5);
+    assert.equal(rendered.length,5);
+    await checks.evaluateAll(rows => rows.slice(0,5).forEach(row => row.click()));
+
+    // Invalidate queued requests while one render is still running.
+    rendered.length = 0;
+    heldPreview = new Promise(resolve => { releasePreview = resolve; });
+    const startedPreview = page.waitForRequest(r => r.url().includes('/spool/112/preview'));
+    await checks.evaluateAll(rows => rows.slice(0,3).forEach(row => row.click()));
+    await startedPreview;
+    await frame.locator('#quick').evaluate(root => {
+      root.querySelectorAll('input[type=checkbox]')[1].click();
+      const preset = root.querySelector('#quickPreset');
+      preset.value = '13';
+      preset.dispatchEvent(new Event('change'));
+    });
+    releasePreview();
+    heldPreview = null;
+    await ready();
+    assert.deepEqual(rendered, [[112,'12'],[112,'13'],[110,'13']]);
+    await checks.evaluateAll(rows => rows.filter(row => row.checked).forEach(row => row.click()));
+    await el('quickPreset').selectOption('12');
+
+    // A separate client briefly occupies the slot. Retry the preview only.
+    busyReplies = 1;
+    rendered.length = 0;
+    await checks.first().check();
+    await ready();
+    assert.deepEqual(rendered, [[112,'12'],[112,'12']]);
+    assert.deepEqual(jobs,[]);
+    await checks.first().uncheck();
+
+    // Persistent contention stops after three retries and does not poison the next preview.
+    busyReplies = 4;
+    rendered.length = 0;
+    await checks.evaluateAll(rows => rows.slice(0,2).forEach(row => row.click()));
+    await frame.locator('#quickPreviews output.error').waitFor();
+    await frame.locator('#quickPreviews img:visible').waitFor();
+    assert.deepEqual(rendered.map(([id]) => id), [112,112,112,112,111]);
+    assert.equal(await el('quickPrint').isDisabled(),true);
+    await checks.first().uncheck();
+    await ready();
+    await checks.nth(1).uncheck();
 
     await Promise.all([
       page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/spools' && new URL(r.url()).searchParams.get('page') === '2'),
@@ -158,6 +224,7 @@ const assert = require('node:assert/strict');
       await page.setViewportSize({width,height:800});
       assert(await el('quick').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     }
+    assert.equal(collisions,0);
     assert.deepEqual(errors,[]);
     await page.close();
     console.log('Quick printer iframe passed');
