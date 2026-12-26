@@ -20,7 +20,7 @@ The integration test uses FilaMan 3.14.2 on macOS. The plugin calls the FilaMan 
 
 ## Find a printer via IPP
 
-Open **Settings → Find printers**. When the browser URL contains a private IPv4 address, the dialog suggests addresses 1 to 254 in the same /24. Check the range before starting. This is a suggestion based on the URL, not a detected network mask. For hostnames and public URLs both fields start empty.
+Open **Settings → Find printers**. New configurations default to **Generic (IPP)** on port 631. The dedicated DYMO driver hides IPP discovery. Enter the DYMO address manually or switch to **Generic (IPP)** to search for another printer. When the browser URL contains a private IPv4 address, the dialog suggests addresses 1 to 254 in the same /24. Check the range before starting. This is a suggestion based on the URL, not a detected network mask. For hostnames and public URLs both fields start empty.
 
 **Start search** runs Bonjour discovery for IPP and IPPS on the FilaMan server. If both range fields are filled, the server also requests IPP printer attributes from `ipp://<address>:631/ipp/print` at up to 256 private IPv4 addresses. This works without multicast if the container can reach the printers directly. Leave both fields empty for Bonjour alone. Results appear in batches. Stopping or closing the dialog prevents further batches. Up to 16 pending queries may finish.
 
