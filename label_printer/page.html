@@ -41,6 +41,9 @@ button:disabled { opacity:.5; cursor:default }
 .hint { font-size:13px; margin:9px 0 20px }
 output { display:block; margin-top:14px; font-size:14px; color:var(--accent); overflow-wrap:anywhere }
 details {margin-top:14px; font-size:14px}
+#ippTools button { margin-top:8px; overflow-wrap:anywhere }
+#ippResults { display:grid; max-height:220px; overflow:auto }
+#ippInfo { white-space:pre-line; max-height:240px; overflow:auto }
 summary {cursor:pointer; color:var(--accent)}
 pre {font:13px/1.6 monospace; white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; background:var(--field); border-radius:10px}
 output:empty { margin:0 }
@@ -123,6 +126,15 @@ output:empty { margin:0 }
 <main>
 <fieldset id="setup" disabled>
   <div class="row"><h2 data-t="printer"></h2><small>RAW TCP/IP</small></div>
+  <details id="ippTools">
+    <summary data-t="findPrinter"></summary>
+    <button id="discover" data-t="searchLan"></button>
+    <div id="ippResults"></div>
+    <label><span data-t="ippAddress"></span><input id="ippAddress" maxlength="1024" placeholder="ipp://192.168.1.50/ipp/print" autocomplete="off"></label>
+    <button id="inspect" data-t="inspect"></button>
+    <output id="ippInfo" aria-live="polite"></output>
+    <button id="applyPrinter" hidden data-t="applyPrinter"></button>
+  </details>
   <label><span data-t="model"></span><select id="model"><option value="550t">DYMO LabelWriter 550 Turbo</option><option value="ql720nw">Brother QL-720NW</option></select></label>
   <div class="split">
     <label><span data-t="ip"></span><input id="ip" required maxlength="15" placeholder="192.168.1.50" inputmode="decimal" autocomplete="off"></label>
@@ -243,6 +255,21 @@ const strings = {
     "ip": "Private IPv4 address",
     "roll": "Loaded roll",
     "rollHint": "Check the number against the loaded roll. Printing uses the settings shown, even before saving.",
+    "findPrinter": "Find a printer via IPP",
+    "searchLan": "Search network",
+    "ippAddress": "IP address, hostname or IPP(S) URI",
+    "inspect": "Check printer",
+    "applyPrinter": "Use for RAW printing (9100)",
+    "choosePrinter": "Select a printer to check its capabilities.",
+    "noPrinters": "No Bonjour printers found. Enter the address manually.",
+    "discoveryFailed": "Bonjour unavailable. Enter the address manually.",
+    "ippFailed": "IPP query failed. Check the private address, port, path and TLS certificate.",
+    "ippMatch": "Model supported. Check the RAW port and roll before saving.",
+    "ippUnknown": "No matching print driver in this plugin.",
+    "ippFormats": "Formats",
+    "ippMedia": "Media",
+    "ippReady": "Loaded media",
+    "ippStopped": "Stopped",
     "save": "Save",
     "status": "Check status",
     "label": "Label",
@@ -393,6 +420,21 @@ const strings = {
     "ip": "Private IPv4-Adresse",
     "roll": "Eingelegte Rolle",
     "rollHint": "Vergleiche die Nummer mit der eingelegten Rolle. Der Druck verwendet die sichtbaren Einstellungen, auch vor dem Speichern.",
+    "findPrinter": "Drucker über IPP finden",
+    "searchLan": "Netzwerk durchsuchen",
+    "ippAddress": "IP-Adresse, Hostname oder IPP(S)-URI",
+    "inspect": "Drucker prüfen",
+    "applyPrinter": "Für RAW-Druck übernehmen (9100)",
+    "choosePrinter": "Drucker auswählen, um seine Funktionen zu prüfen.",
+    "noPrinters": "Keine Bonjour-Drucker gefunden. Adresse manuell eingeben.",
+    "discoveryFailed": "Bonjour nicht verfügbar. Adresse manuell eingeben.",
+    "ippFailed": "IPP-Abfrage fehlgeschlagen. Private Adresse, Port, Pfad und TLS-Zertifikat prüfen.",
+    "ippMatch": "Modell unterstützt. Vor dem Speichern RAW-Port und Rolle prüfen.",
+    "ippUnknown": "Kein passender Druckertreiber im Plugin.",
+    "ippFormats": "Formate",
+    "ippMedia": "Medien",
+    "ippReady": "Eingelegte Medien",
+    "ippStopped": "Angehalten",
     "save": "Speichern",
     "status": "Status prüfen",
     "label": "Etikett",
@@ -707,7 +749,49 @@ function loadPreview() {
 function validPrinter() {
   return $('ip').reportValidity() && $('port').reportValidity();
 }
+function inspectPrinter(address, ip) {
+  $('applyPrinter').hidden = true;
+  $('ippAddress').value = address;
+  return perform('ippInfo', async () => {
+    const result = await request(base+'/ipp/inspect','POST',false,null,{address,ip});
+    const attrs = result.attributes;
+    const state = {3:t('state3'),4:t('state4'),5:t('ippStopped')}[attrs['printer-state'][0]];
+    const lines = [result.model, result.uri, state, ...attrs['printer-resolution-supported']];
+    for (const [key,label] of [['media-ready','ippReady'],['media-supported','ippMedia'],['document-format-supported','ippFormats']]) {
+      if (attrs[key].length) lines.push(t(label)+' · '+attrs[key].join(', '));
+    }
+    show('ippInfo', [t(result.driver ? 'ippMatch' : 'ippUnknown'),...lines].filter(Boolean).join('\n'));
+    if (!result.driver) return;
+    $('applyPrinter').hidden = false;
+    $('applyPrinter').onclick = () => {
+      const changed = $('model').value !== result.driver;
+      $('model').value = result.driver;
+      $('ip').value = result.ip;
+      $('port').value = 9100;
+      $('ippTools').open = false;
+      $(changed ? 'model' : 'ip').dispatchEvent(new Event('input',{bubbles:true}));
+    };
+  });
+}
+$('inspect').onclick = () => inspectPrinter($('ippAddress').value.trim());
+$('discover').onclick = () => perform('ippInfo', async () => {
+  $('applyPrinter').hidden = true;
+  $('ippResults').replaceChildren();
+  const printers = await request(base+'/ipp/discover','POST',false,null,{});
+  for (const printer of printers) {
+    const button = document.createElement('button');
+    button.textContent = [printer.name,printer.ip,printer.uri].join(' · ');
+    button.onclick = () => inspectPrinter(printer.uri,printer.ip);
+    $('ippResults').append(button);
+  }
+  show('ippInfo',t(printers.length ? 'choosePrinter' : 'noPrinters'));
+});
 $('setup').oninput = event => {
+  if (event.target === $('ippAddress')) {
+    $('applyPrinter').hidden = true;
+    show('ippInfo','');
+    return;
+  }
   closeConfirmation();
   diagnostics('connection');
   diagnostics('result');

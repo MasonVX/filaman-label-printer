@@ -14,7 +14,7 @@ const assert = require('node:assert/strict');
       templates:[{id:'default',name:'Default'},{id:'preset:7',name:'Blue'}],
       grants:[{identity:'user:2',template_ids:['default'],default_template_id:'default',editable:false}]
     };
-    let blocked = true;
+    let blocked = true, saves = 0;
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', m => { if (/confirm|allow-modals/.test(m.text())) errors.push(m.text()); });
     await page.route('**/*', async route => {
@@ -37,6 +37,16 @@ const assert = require('node:assert/strict');
         access.grants = access.grants.filter(g => g.identity !== identity);
         return route.fulfill({json:{ok:true}});
       }
+      if (path.endsWith('/ipp/discover')) return route.fulfill({json:[
+        {name:'QL <one>',ip:'192.168.10.11',uri:'ipp://label.local:631/ipp/print'}]});
+      if (path.endsWith('/ipp/inspect')) {
+        const {address,ip} = req.postDataJSON();
+        return route.fulfill({json:{ip,uri:address,driver:ip ? 'ql720nw' : null,
+          model:ip ? 'Brother QL-720NW' : 'Other',attributes:{
+            'printer-state':[5],'printer-resolution-supported':['300 × 300 dpi'],
+            'media-ready':[],'media-supported':[],'document-format-supported':['application/pdf']}}});
+      }
+      if (path.endsWith('/config') && req.method() === 'PUT') saves++;
       if (path.endsWith('/config')) return route.fulfill({json:{model:'ql720nw',ip:'192.168.10.8',port:9100,roll:'DK-22205',snmp:true}});
       if (path.includes('/preview') || path.endsWith('.png')) return route.fulfill({
         contentType:'image/svg+xml', headers:{'X-Preview-Id':'id7'},
@@ -117,6 +127,23 @@ const assert = require('node:assert/strict');
     await el('confirmRevoke').click();
     await f.getByText('Freigabe entzogen.').waitFor();
     assert.deepEqual(accessRequests[1],['DELETE','device:1']);
+    const previousSaves = saves;
+    await el('ippTools').locator('summary').click();
+    await el('ippAddress').fill('other.local');
+    await el('inspect').click();
+    await el('ippInfo').getByText(/Kein passender/).waitFor();
+    assert(await el('applyPrinter').isHidden());
+    await el('discover').click();
+    await el('ippResults').getByText(/QL <one>/).click();
+    await el('applyPrinter').waitFor();
+    assert.match(await el('ippInfo').textContent(), /Angehalten/);
+    assert.equal(await el('model').inputValue(), '550t');
+    await el('applyPrinter').click();
+    assert.equal(await el('model').inputValue(), 'ql720nw');
+    assert.equal(await el('ip').inputValue(), '192.168.10.11');
+    assert.equal(await el('port').inputValue(), '9100');
+    assert.equal(saves,previousSaves);
+    assert.equal(jobs.length,5);
     assert.deepEqual(errors, []);
     console.log('Plugin frame passed');
   } finally { await browser.close(); }

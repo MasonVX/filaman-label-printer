@@ -18,6 +18,14 @@ The integration test uses FilaMan 3.14.2 on macOS. The plugin calls the FilaMan 
 2. Upload the plugin ZIP in FilaMan’s plugin manager and activate **Label Printer**.
 3. Open **Label Printer** in the navigation menu or visit `/plugin-page/label-printer`.
 
+## Find a printer via IPP
+
+Open **Settings → Find a printer via IPP → Search network**. The FilaMan server browses Bonjour announcements for IPP and IPPS for two seconds. Select a result to read its model, state, resolutions, media and document formats. Only the selected printer receives an IPP request. Some devices omit attributes or announce both protocols.
+
+If multicast does not reach the server (for example in a container), enter a private IPv4 address, a resolvable hostname or a full URI such as `ipps://label.local:631/ipp/print`. A bare address uses IPP on port 631 with path `/ipp/print`. IPPS requires a certificate trusted by the server.
+
+**Use for RAW printing (9100)** copies a recognized model and address into the form. Verify the RAW port, roll and status method, then save. IPP inspection does not test RAW connectivity or print a label. Other IPP printers can be inspected but cannot be used for printing. The plugin manager installs `zeroconf` for discovery.
+
 ## Print your first label
 
 1. Open **Settings** and select the DYMO LabelWriter 550 Turbo or Brother QL-720NW. Enter the printer’s IP address and RAW port. The default is `9100`. Check the port against your existing printer queue.
@@ -144,10 +152,10 @@ Run `node tests/quick-frame.cjs` to exercise spool search, preview and printing 
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.5.2.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.6.0.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.5.2`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.6.0`. The release job publishes the tested ZIP and checksum.
 
 ## References
 

@@ -4,12 +4,13 @@ import hashlib
 import io
 import time
 from contextlib import contextmanager
-from ipaddress import IPv4Address, IPv4Network
+from ipaddress import IPv4Address
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from types import SimpleNamespace
 from typing import Literal
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Response, Header, Request, Query
 from starlette.concurrency import run_in_threadpool
 from PIL import Image, ImageOps
@@ -17,7 +18,7 @@ from pydantic import UUID4, BaseModel, ConfigDict, Field, field_validator, model
 
 from app.api.deps import RequirePermission, DBSession
 from app.core.config import DATA_DIR
-from . import access, brother, common, dymo, store
+from . import access, brother, common, dymo, ipp, store
 from .common import PrinterError, dots
 
 router = APIRouter(prefix="/label-printer")
@@ -52,10 +53,31 @@ class Settings(BaseModel):
     @field_validator("ip", mode="before")
     @classmethod
     def lan_only(cls, value):
-        if isinstance(value, str) and any(IPv4Address(value) in IPv4Network(net)
-                for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+        if isinstance(value, str) and ipp.lan(value):
             return value
         raise ValueError("Enter a private IPv4 address.")
+
+
+class IppTarget(BaseModel):
+    address: str = Field(min_length=1, max_length=1024)
+    ip: IPv4Address | None = None
+
+
+@admin.post("/ipp/discover")
+async def discover_printers():
+    try:
+        return await asyncio.wait_for(ipp.discover(), timeout=6)
+    except OSError:
+        raise HTTPException(503, detail={"code": "discoveryFailed"}) from None
+
+
+@admin.post("/ipp/inspect")
+async def inspect_printer(target: IppTarget):
+    try:
+        ip = str(target.ip) if target.ip else None
+        return await asyncio.wait_for(ipp.inspect(target.address, ip), timeout=6)
+    except (ValueError, OSError, httpx.HTTPError):
+        raise HTTPException(502, detail={"code": "ippFailed"}) from None
 
 
 @admin.get("/config")

@@ -332,3 +332,12 @@ class Routes(unittest.TestCase):
         with self.assertRaises(HTTPException) as denied:
             asyncio.run(self.api.access.authorize(self.api.STATE, None, principal))
         self.assertEqual(denied.exception.status_code, 403)
+
+    def test_ipp_admin_only(self):
+        with patch.object(self.api.ipp, "discover", return_value=[]) as discover:
+            self.assertEqual(self.client.post("ipp/discover").json(), [])
+            self.assertEqual(self.client.post("ipp/inspect", json={"address":"http://example"}).status_code, 502)
+            self.client.headers["scopes"] = "spools:read"
+            self.assertEqual(self.client.post("ipp/discover").status_code, 403)
+            self.assertEqual(self.client.post("ipp/inspect", json={"address":"10.1.1.1"}).status_code, 403)
+            discover.assert_awaited_once()

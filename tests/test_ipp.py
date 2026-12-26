@@ -1,0 +1,86 @@
+import socket
+import struct
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+import httpx
+
+from label_printer import ipp
+
+
+def response(model=b"Brother QL-720NW"):
+    def attr(tag, name, value):
+        return struct.pack(">BH", tag, len(name)) + name + struct.pack(">H", len(value)) + value
+
+    return (struct.pack(">BBHIB", 1, 1, 0, 1, 4)
+            + attr(0x41, b"printer-make-and-model", model)
+            + attr(0x23, b"printer-state", struct.pack(">I", 3))
+            + attr(0x32, b"printer-resolution-supported", struct.pack(">IIB", 300, 300, 3))
+            + attr(0x44, b"media-ready", b"roll_62x100mm")
+            + attr(0x49, b"document-format-supported", b"application/pdf")
+            + attr(0x49, b"", b"image/pwg-raster") + b"\x03")
+
+
+class IppTests(unittest.IsolatedAsyncioTestCase):
+    async def test_inspect_pins_address_and_uses_ipp(self):
+        def answer(request):
+            self.assertEqual(str(request.url), "https://192.168.1.4:8631/printers/QL")
+            self.assertEqual(request.headers["host"], "label.local:8631")
+            self.assertEqual(request.extensions["sni_hostname"], "label.local")
+            self.assertEqual(request.headers["content-type"], "application/ipp")
+            self.assertEqual(request.content[:8], bytes.fromhex("0101000b00000001"))
+            self.assertIn(b"ipps://label.local:8631/printers/QL", request.content)
+            return httpx.Response(200, stream=httpx.ByteStream(response()))
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+        with patch.object(httpx, "AsyncClient", return_value=client):
+            result = await ipp.inspect("ipps://label.local:8631/printers/QL", "192.168.1.4")
+        self.assertEqual(result["driver"], "ql720nw")
+        attrs = result["attributes"]
+        self.assertEqual(attrs["printer-state"], [3])
+        self.assertEqual(attrs["printer-resolution-supported"], ["300 × 300 dpi"])
+        self.assertEqual(attrs["document-format-supported"], ["application/pdf", "image/pwg-raster"])
+        self.assertEqual(attrs["media-ready"], ["roll_62x100mm"])
+
+    async def test_manual_lookup(self):
+        for model, driver in [(b"DYMO LabelWriter 550 Turbo", "550t"), (b"Brother QL-820NWB", None)]:
+            def answer(request):
+                self.assertEqual(str(request.url), "http://10.1.1.1:631/ipp/print")
+                return httpx.Response(200, stream=httpx.ByteStream(response(model)))
+
+            client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+            with patch.object(httpx, "AsyncClient", return_value=client), patch.object(
+                    socket, "getaddrinfo", return_value=[(2, 1, 6, "", ("10.1.1.1", 631))]):
+                self.assertEqual((await ipp.inspect("label.local"))["driver"], driver)
+
+    async def test_invalid_targets(self):
+        for address in ("", "http://host", "ipp://x@host", "ipp://foo:0", "ipp://host/x?y", "x\ny"):
+            with self.assertRaises(ValueError):
+                ipp.endpoint(address)
+        for ip in ("127.0.0.1", "169.254.1.2", "203.0.113.1"):
+            with self.assertRaises(ValueError):
+                await ipp.inspect("label.local", ip)
+
+    def test_bad_reply(self):
+        for data in (b"", response()[:-1], response()[:-12], b"\1\1\4"+response()[3:],
+                     response()[:7]+b"\x02"+response()[8:]):
+            with self.assertRaises(ValueError):
+                ipp.parse(data)
+
+    async def test_discovery(self):
+        kind = ipp.SERVICES[1]
+        info = Mock(type=kind, port=8631, properties={b"rp": b"/print"}, server="label.local.")
+        info.name = "My printer." + kind
+        info.parsed_addresses.return_value = ["127.0.0.1", "172.16.0.4"]
+        zc = AsyncMock()
+        zc.__aenter__.return_value.async_get_service_info.return_value = info
+
+        def browse(zc, types, handlers):
+            self.assertEqual(types, ["_ipp._tcp.local.", "_ipps._tcp.local."])
+            handlers[0](zc, kind, info.name, ipp.ServiceStateChange.Added)
+            return AsyncMock()
+
+        with patch.object(ipp, "AsyncZeroconf", return_value=zc), patch.object(
+                ipp, "AsyncServiceBrowser", browse), patch.object(ipp.asyncio, "sleep", AsyncMock()):
+            self.assertEqual(await ipp.discover(), [
+                dict(name="My printer", ip="172.16.0.4", uri="ipps://label.local:8631/print")])
