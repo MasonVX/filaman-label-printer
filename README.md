@@ -2,7 +2,16 @@
 
 Preview and print one label from FilaMan using a **generic IPP printer** or a dedicated RAW TCP driver for the **DYMO LabelWriter 450 Turbo with DYMO Print Server**, **DYMO LabelWriter 550 Turbo** or **Brother QL-720NW**. Choose a sample or an existing spool and a saved FilaMan preset.
 
-**Hardware validation is still pending.** Tests use simulated responses and a virtual CUPS IPP printer. Check the physical result before printing again.
+## Hardware and connection support
+
+| Connection | Validation |
+| --- | --- |
+| DYMO LabelWriter 450 Turbo via external DYMO Print Server (RAW TCP + SNMP) | Physical output confirmed with roll 11354 on the 0.9.3 test build, including correct orientation. The print server does not confirm physical completion. |
+| Generic IPP/IPPS | A physical generic IPP laser print was reported successful. Development testing also included a virtual CUPS IPP printer. Other printers depend on their advertised formats and media. |
+| DYMO LabelWriter 550 Turbo (bidirectional RAW) | Driver implemented. Physical output has not been confirmed. |
+| Brother QL-720NW (RAW, optionally SNMP status) | Driver implemented. Physical output has not been confirmed. |
+
+Check the physical roll, orientation, margins and QR readability with one sample before printing more. A successful data transfer alone does not establish that a label came out.
 
 ## Requirements
 
@@ -10,13 +19,18 @@ Preview and print one label from FilaMan using a **generic IPP printer** or a de
 - A printer reachable from the FilaMan server at a private IPv4 address. The 450 Turbo requires SNMP on the external print server. The 550 Turbo requires two-way RAW communication. Brother supports separate SNMP status checks. Use a trusted local network.
 - Plugin administration requires `admin:plugins_manage`. Admin spool previews and printing also require `spools:read`. The client printing API requires a separate grant for each identity.
 
-The integration test uses FilaMan 3.14.2 on macOS. The plugin calls the FilaMan renderer directly, so check the spool preview after upgrading FilaMan.
+**Minimum supported FilaMan version: 3.14.0.** Local integration checks cover the 3.14.0, 3.14.2 and 3.16.1 backends with the shared SVG renderer on macOS. The plugin calls the FilaMan renderer directly, so check the spool preview after upgrading FilaMan.
 
 ## Install
 
-1. Download the plugin ZIP from a release or the `label-printer-build` GitHub Actions artifact. For Actions, extract the outer archive once. Keep the inner `label-printer-<version>.zip` intact.
+1. Download the [installable ZIP from the latest release](https://github.com/MasonVX/filaman-label-printer/releases/latest) or the `label-printer-build` GitHub Actions artifact. For Actions, extract the outer archive once. Keep the inner `label-printer-<version>.zip` intact.
 2. Upload the plugin ZIP in FilaMan’s plugin manager and activate **Label Printer**.
 3. Open **Label Printer** in the navigation menu or visit `/plugin-page/label-printer`.
+4. In **Settings**, select the connection type, enter the printer address and port, select the physical roll or media, and save. Check status and print one sample before using Quick print or client access.
+
+### Upgrade
+
+Download the new release ZIP and use the plugin manager to install the updated version. Keep the existing plugin state on persistent storage. After upgrading, review the saved printer and roll settings, client grants and spool preview, then print one sample. If moving the installation, preserve both the settings file and the client-access database described below.
 
 In **Settings**, enter an optional printer name (up to 80 characters). Quick print, the print confirmation and client capabilities use this name. Leave it empty to use the driver name.
 
@@ -127,11 +141,13 @@ Administrators can manage grants through `GET /access`, `PUT /access` and `DELET
 
 Keep `plugin_state/label_printer.sqlite3` on persistent local storage alongside the settings file. It holds grants and request receipts. Expired receipts are removed on the next print request.
 
-FilaScan integration is planned separately. Its clients can use the same API as other integrations.
+## Optional Spool Scanner integration
+
+The [Spool Scanner plugin](https://github.com/MasonVX/spool-scanner-plugin) handles imports. Compatible [Spool Scanner firmware](https://github.com/MasonVX/spool-scanner-firmware) calls the printing API directly. The scanner can request a label for an existing spool or automatically request one after the first confirmed online creation of a spool. Automatic printing is off by default. Rescans, moves and offline synchronization do not trigger printing. Grant the registered device access to a template under **Client printing access**. On the scanner, open **Label printer**, choose that template and enable **On creation** if desired. Check the scanner's own setup instructions for its available options. Automatic printing is a client action, so this plugin does not watch for spool creation. An uncertain print must be checked before a new manual request.
 
 ## DYMO LabelWriter 450 Turbo with DYMO Print Server
 
-This experimental driver targets a USB printer attached to an external DYMO Print Server. Select the 450 Turbo manually, enter the print server address and RAW port (default TCP 9100), select the physical roll and save. Switching from the 550 Turbo requires changing the driver. The server cannot verify the model or roll for this profile.
+This driver targets a USB printer attached to an external DYMO Print Server. Select the 450 Turbo manually, enter the print server address and RAW port (default TCP 9100), select the physical roll and save. Switching from the 550 Turbo requires changing the driver. The server cannot verify the model or roll for this profile.
 
 **Check status** reads only `hrPrinterStatus.1` and `hrPrinterDetectedErrorState.1` using SNMPv1 on UDP 161 with community `public`. No RAW connection is opened during this check. Each print repeats the check. Only idle (3) with no reported error bits allows sending. An empty error string is accepted because the server returns it even when idle. It does not guarantee that labels are loaded. Some servers alternate between idle (3) and unknown (2). Only an unknown state without error bits triggers up to two additional status checks, one second apart. Diagnostics show the sequence. Persistent unknown, busy, missing or malformed responses and reported errors block printing.
 
@@ -199,10 +215,10 @@ Run `node tests/theme-frame.cjs` to check the embedded themes, live color overri
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.9.3.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-1.0.0.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.9.3`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v1.0.0`. The release job publishes the tested ZIP and checksum.
 
 ## References
 
