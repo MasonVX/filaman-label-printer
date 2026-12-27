@@ -133,9 +133,9 @@ FilaScan integration is planned separately. Its clients can use the same API as 
 
 This experimental driver targets a USB printer attached to an external DYMO Print Server. Select the 450 Turbo manually, enter the print server address and RAW port (default TCP 9100), select the physical roll and save. Switching from the 550 Turbo requires changing the driver. The server cannot verify the model or roll for this profile.
 
-**Check status** reads only `hrPrinterStatus.1` and `hrPrinterDetectedErrorState.1` using SNMPv1 on UDP 161 with community `public`. No RAW connection is opened during this check. Each print repeats the check. Only idle (3) with no reported error bits allows sending. An empty error string is accepted because the server returns it even when idle. It does not guarantee that labels are loaded. Unknown (2), busy, missing or malformed responses and reported errors block printing.
+**Check status** reads only `hrPrinterStatus.1` and `hrPrinterDetectedErrorState.1` using SNMPv1 on UDP 161 with community `public`. No RAW connection is opened during this check. Each print repeats the check. Only idle (3) with no reported error bits allows sending. An empty error string is accepted because the server returns it even when idle. It does not guarantee that labels are loaded. Some servers alternate between idle (3) and unknown (2). Only an unknown state without error bits triggers up to two additional status checks, one second apart. Diagnostics show the sequence. Persistent unknown, busy, missing or malformed responses and reported errors block printing.
 
-Start with one sample and check orientation, margins, feed and QR readability. The driver sends one 300 dpi raster job without a RAW status query. The server does not confirm physical output. Check the printer before retrying an unconfirmed job. No retries or offline queue are added.
+Start with one sample and check orientation, margins, feed and QR readability. The driver sends one 300 dpi raster job without a RAW status query. The server does not confirm physical output. Check the printer before retrying an unconfirmed job. Print data is never retried or queued offline.
 
 ## DYMO LabelWriter 550 Turbo
 
@@ -199,10 +199,10 @@ Run `node tests/theme-frame.cjs` to check the embedded themes, live color overri
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.9.1.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.9.2.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.9.1`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.9.2`. The release job publishes the tested ZIP and checksum.
 
 ## References
 

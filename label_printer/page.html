@@ -809,6 +809,9 @@ function diagnostics(id, data) {
   if (!data) { box.querySelector('pre').textContent = ''; return; }
   const lines = [t('server')+' → '+data.target];
   for (const step of data.steps) lines.push('✓ '+t(step.stage)+' · '+step.ms+' ms');
+  if (data.snmp_states?.length) {
+    lines.push('hrPrinterStatus.1 · '+data.snmp_states.map(n => t('state'+n)+' ('+n+')').join(' → '));
+  }
   box.open = data.stage !== 'done';
   if (box.open) lines.push(t('stopped')+' · '+t(data.stage)+' · '+data.stage_ms+' ms');
   if (data.network_error) lines.push(data.network_error);

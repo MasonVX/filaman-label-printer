@@ -84,7 +84,9 @@ const assert = require('node:assert/strict');
           assert.equal(req.postDataJSON().snmp,true);
           assert.equal(req.postDataJSON().raw_only,false);
           const status = {state:dymoIdle ? 3 : 2,
-            flags:'',media:'unknown',ready:dymoIdle};
+            flags:'',media:'unknown',ready:dymoIdle,
+            diagnostics:{stage:'done',steps:[],target:'test',received:148,elapsed_ms:1012,
+              snmp_states:dymoIdle ? [2,3] : [2,2,2]}};
           return route.fulfill({json:status});
         }
         return route.fulfill({json:{state:0,head:0,media:'ready',ready:true,sku:'99010',remaining:137}});
@@ -317,6 +319,7 @@ const assert = require('node:assert/strict');
     dymoIdle = true;
     await el('status').click();
     await el('connection').getByText(/Im Leerlauf/).waitFor();
+    assert.match(await el('connectionTrace').textContent(),/Unbekannt \(2\) → Im Leerlauf \(3\)/);
     assert.doesNotMatch(await el('connection').textContent(),/Zähler|Restetiketten|SKU/);
     await el('sample').click();
     await el('print').click();

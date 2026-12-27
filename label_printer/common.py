@@ -135,6 +135,7 @@ class Trace:
         self.started = self.since = time.monotonic()
         self.stage = "connect"
         self.steps = []
+        self.snmp_states = []
         self.received = 0
         self.print_started = False
 
@@ -150,7 +151,8 @@ class Trace:
                     elapsed_ms=round((now-self.started)*1000),
                     stage_ms=round((now-self.since)*1000), received=self.received,
                     network_error=errno.errorcode.get(getattr(error, "errno", None)),
-                    print_started=self.print_started)
+                    print_started=self.print_started,
+                    **({"snmp_states": self.snmp_states.copy()} if self.snmp_states else {}))
 
 
 def exchange(config, payload, communicate, *, before=None, after=None):

@@ -27,8 +27,33 @@ class Dymo450Tests(unittest.TestCase):
         self.tcp = self.enterContext(patch.object(socket, "create_connection"))
         self.enterContext(patch.object(snmp.secrets, "randbelow", return_value=0))
 
+        self.sleep = self.enterContext(patch.object(dymo450, "bounded_sleep"))
+
+    def test_alternating_status_allows_one_write(self):
+        self.udp.recv.side_effect = [response(), response(2), response()]
+        self.assertTrue(dymo450.run(self.cfg)["ready"])
+        result = dymo450.run(self.cfg, True)
+        self.assertEqual(result["diagnostics"]["snmp_states"], [2, 3])
+        self.sleep.assert_called_once_with(1)
+        self.tcp.return_value.__enter__.return_value.sendall.assert_called_once()
+        self.assertFalse(result["confirmed"])
+
+    def test_unknown_stops_on_reported_error(self):
+        self.udp.recv.side_effect = [response(2, flags=b"\x40"), response()]
+        with self.assertRaises(PrinterError):
+            dymo450.run(self.cfg, True)
+        self.sleep.assert_not_called()
+        self.tcp.assert_not_called()
+
+    def test_third_status_observation_can_be_idle(self):
+        self.udp.recv.side_effect = [response(2), response(2), response()]
+        status = dymo450.run(self.cfg)
+        self.assertTrue(status["ready"])
+        self.assertEqual(status["diagnostics"]["snmp_states"], [2, 2, 3])
+        self.tcp.assert_not_called()
+
     def test_idle_then_power_off_between_check_and_print(self):
-        self.udp.recv.side_effect = [response(), response(2)]
+        self.udp.recv.side_effect = [response()] + [response(2)] * 3
         self.assertTrue(dymo450.run(self.cfg)["ready"])
         self.udp.connect.assert_called_once_with((self.cfg.ip, 161))
         packet = self.udp.send.call_args.args[0]
@@ -37,6 +62,7 @@ class Dymo450Tests(unittest.TestCase):
             dymo450.run(self.cfg, True)
         self.assertEqual(error.exception.code, "not_ready")
         self.assertEqual(error.exception.status["state"], 2)
+        self.assertEqual(error.exception.diagnostics["snmp_states"], [2, 2, 2])
         self.tcp.assert_not_called()
 
     def test_block_invalid_busy_and_error(self):

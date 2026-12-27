@@ -1,6 +1,6 @@
 """LabelWriter 450 Turbo via DYMO Print Server (450 Technical Reference, pp. 8–19)."""
 from . import snmp
-from .common import PrinterError, dots, exchange, make_sample, send_bytes
+from .common import PrinterError, bounded_sleep, dots, exchange, make_sample, send_bytes
 from .dymo import ROLLS as SHARED_ROLLS, raster_data
 
 ROLLS = {**SHARED_ROLLS, "11354": (32, 57)}
@@ -30,7 +30,16 @@ def encode(image, roll):
 
 
 def check_status(config, trace):
-    return snmp.read(config.ip, trace, fields=snmp.DYMO_FIELDS)
+    # Some print servers alternate idle and unknown on consecutive GETs.
+    # Retry only before connecting to RAW, never after a write.
+    for attempt in range(3):
+        if attempt:
+            bounded_sleep(1)
+        info = snmp.read(config.ip, trace, fields=snmp.DYMO_FIELDS)
+        trace.snmp_states.append(info["state"])
+        if info["state"] != 2 or any(bytes.fromhex(info["flags"])):
+            break
+    return info
 
 
 def communicate(conn, config, payload, trace):
