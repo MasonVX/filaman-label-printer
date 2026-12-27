@@ -212,7 +212,7 @@ html { scroll-padding-bottom:calc(12px + var(--save-height,0px)) }
 <fieldset id="setup" disabled>
   <div class="row"><h2 data-t="printer"></h2><button id="openDiscovery" data-t="findPrinter" aria-haspopup="dialog"></button></div>
   <label><span data-t="printerName"></span><input id="printerName" maxlength="80" autocomplete="off"></label>
-  <label><span data-t="model"></span><select id="model"><option value="ipp" data-t="genericIpp"></option><option value="ql720nw">Brother QL-720NW (RAW)</option><option value="550t">DYMO LabelWriter 550 Turbo (RAW)</option></select></label>
+  <label><span data-t="model"></span><select id="model"><option value="ipp" data-t="genericIpp"></option><option value="ql720nw">Brother QL-720NW (RAW)</option><option value="550t">DYMO LabelWriter 550 Turbo (RAW)</option><option value="450t">DYMO LabelWriter 450 Turbo (RAW + SNMP)</option></select></label>
   <div class="split">
     <label><span data-t="ip"></span><input id="ip" required maxlength="15" placeholder="192.168.1.50" inputmode="decimal" autocomplete="off"></label>
     <label>Port<input type="number" id="port" required min="1" max="65535" value="631"></label>
@@ -228,6 +228,7 @@ html { scroll-padding-bottom:calc(12px + var(--save-height,0px)) }
   </label>
   <p class="hint" data-t="rollHint"></p>
   <p class="hint" data-t="dymoHint" hidden></p>
+  <p class="hint" data-t="dymoSnmpHint" hidden></p>
   <div id="brotherOptions" hidden>
     <label><span data-t="protocol"></span>
       <select id="method">
@@ -541,6 +542,7 @@ const strings = {
     "lowVoltage": "Print head voltage too low",
     "manualStock": "Verify roll manually",
     "dymoHint": "Check the loaded roll. Printing requires a 32-byte DYMO status reply and an available printer.",
+    "dymoSnmpHint": "Use the external DYMO Print Server. SNMPv1 (UDP 161, public) must report idle before sending. Verify the roll manually. Printing remains unconfirmed.",
     "accessTitle": "Client printing access",
     "accessHint": "Grant an authorized client access to selected spool label templates. For registered devices without assigned permissions, this grant is sufficient. Other clients also need spool read permission.",
     "identity": "Client identity",
@@ -744,6 +746,7 @@ const strings = {
     "lowVoltage": "Druckkopfspannung zu niedrig",
     "manualStock": "Rolle manuell prüfen",
     "dymoHint": "Eingelegte Rolle prüfen. Zum Drucken muss der DYMO mit 32 Bytes antworten und frei sein.",
+    "dymoSnmpHint": "Externen DYMO Print Server verwenden. SNMPv1 (UDP 161, public) muss vor dem Senden Leerlauf melden. Rolle manuell prüfen. Der Ausdruck bleibt unbestätigt.",
     "accessTitle": "Druckfreigaben für Clients",
     "accessHint": "Erlaube einem Client den Druck mit ausgewählten Spulenvorlagen. Bei registrierten Geräten ohne zugewiesene Berechtigungsliste reicht diese Freigabe. Andere Clients benötigen zusätzlich Leserechte für Spulen.",
     "identity": "Client-Identität",
@@ -770,6 +773,7 @@ const t = key => strings[lang]?.[key] ?? strings.en[key] ?? key;
 const profiles = {
   ipp: {A4:'210 × 297', Letter:'215.9 × 279.4', '4x6':'101.6 × 152.4', '62x100':'62 × 100', '29x90':'29 × 90'},
   '550t': {'99010':'28 × 89', '99012':'36 × 89', '99014':'54 × 101'},
+  '450t': {'99010':'28 × 89', '99012':'36 × 89', '99014':'54 × 101'},
   ql720nw: {'DK-11201':'29 × 90', 'DK-11208':'38 × 90', 'DK-11202':'62 × 100', 'DK-22205':'62 × 100'}
 };
 function updateRolls() {
@@ -781,9 +785,9 @@ function statusText(s) {
   if (s.ipp) return [s.model, {3:t('state3'),4:t('state4'),5:t('ippStopped')}[s.state],
     s.format, s.dpi+' dpi', s.media, ...s.reasons.filter(r => r!=='none')].filter(Boolean).join(' · ');
   if (s.flags !== undefined) {
-    return [s.model, t('state'+s.state), t('errors')+' '+s.flags, s.stock,
+    return [s.model, t('state'+s.state), s.flags && t('errors')+' '+s.flags, s.stock,
             s.media === 'mismatch' && t('media_mismatch'),
-            s.width && !s.length && t('widthOnly'), t('counter')+' '+s.counter].filter(Boolean).join(' · ');
+            s.width && !s.length && t('widthOnly'), s.counter != null && t('counter')+' '+s.counter].filter(Boolean).join(' · ');
   }
   if (s.errors) {
     const size = s.width ? s.width+' × '+(s.length || t('continuous'))+' mm' : '';
@@ -888,13 +892,15 @@ translate(storedLanguage);
 const base = '/api/v1/label-printer';
 function updateMode() {
   const brother = $('model').value === 'ql720nw';
+  const dymoSnmp = $('model').value === '450t';
   const generic = $('model').value === 'ipp';
-  $('openDiscovery').hidden = $('model').value === '550t';
+  $('openDiscovery').hidden = $('model').value === '550t' || dymoSnmp;
   $('ippOptions').hidden = !generic;
   document.querySelector('[data-t="roll"]').textContent = t(generic ? 'ippStock' : 'roll');
   document.querySelector('[data-t="rollHint"]').hidden = generic;
   $('brotherOptions').hidden = !brother;
-  document.querySelector('[data-t="dymoHint"]').hidden = brother || generic;
+  document.querySelector('[data-t="dymoHint"]').hidden = brother || generic || dymoSnmp;
+  document.querySelector('[data-t="dymoSnmpHint"]').hidden = !dymoSnmp;
   const method = $('method').value;
   document.querySelector('[data-t="snmpHint"]').hidden = method !== 'snmp';
   document.querySelector('[data-t="rawWarning"]').hidden = method !== 'raw';
@@ -911,7 +917,7 @@ const settings = () => ({
   ...(approvedPin ? {certificate_sha256:approvedPin} : {}),
   ...($('printerName').value.trim() ? {printer_name:$('printerName').value.trim()} : {}),
   ...($('model').value === 'ipp' && $('ippUri').value.trim() ? {ipp_uri:$('ippUri').value.trim()} : {}),
-  snmp: $('model').value === 'ql720nw' && $('method').value === 'snmp',
+  snmp: $('model').value === '450t' || ($('model').value === 'ql720nw' && $('method').value === 'snmp'),
   raw_only: ($('model').value === 'ql720nw' && $('method').value === 'raw'),
   model: $('model').value, ip: $('ip').value.trim(), port: Number($('port').value), roll: $('roll').value
 });
@@ -995,7 +1001,7 @@ function fetchPreview(url, mode, current = () => true, waiting = () => {}) {
 async function perform(id, work, sending=false) {
   freeze(true);
   diagnostics(id);
-  if (sending) show(id, t(settings().snmp ? 'sendingSnmp' : 'sending'));
+  if (sending) show(id, t(settings().snmp && settings().model !== '450t' ? 'sendingSnmp' : 'sending'));
   else show(id, t('busy'));
   try { await work(); }
   catch (error) {

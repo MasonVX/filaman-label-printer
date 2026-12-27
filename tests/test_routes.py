@@ -140,7 +140,18 @@ class Routes(unittest.TestCase):
         self.assertEqual(self.client.post("test/print", json=dict(self.cfg, raw_only=True)).status_code, 422)
         self.run_driver.assert_not_called()
 
-    def test_snmp_settings_are_brother_only(self):
+    def test_450_requires_snmp_and_uses_dedicated_driver(self):
+        cfg = dict(self.cfg, model="450t", snmp=True)
+        for invalid in [dict(cfg, snmp=False), dict(cfg, raw_only=True), dict(cfg, roll="DK-22205")]:
+            self.assertEqual(self.client.put("config", json=invalid).status_code, 422)
+        self.assertEqual(self.client.put("config", json=cfg).json(), cfg)
+        self.assertEqual(self.client.get("config").json(), cfg)
+        with patch.object(self.api.dymo450, "run", return_value={"confirmed": False}) as driver:
+            self.assertFalse(self.client.post("test/print", json=cfg).json()["confirmed"])
+            driver.assert_called_once()
+            self.run_driver.assert_not_called()
+
+    def test_snmp_settings_for_brother_and_550(self):
         for cfg in [dict(self.cfg, snmp=True), dict(self.cfg, model="ql720nw",
                     roll="DK-22205", snmp=True, raw_only=True)]:
             self.assertEqual(self.client.put("config", json=cfg).status_code, 422)

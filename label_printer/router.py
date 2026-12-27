@@ -18,7 +18,7 @@ from pydantic import UUID4, BaseModel, ConfigDict, Field, field_validator, model
 
 from app.api.deps import RequirePermission, DBSession
 from app.core.config import DATA_DIR
-from . import access, brother, common, dymo, generic, ipp, store
+from . import access, brother, common, dymo, dymo450, generic, ipp, store
 from .common import PrinterError, dots
 
 router = APIRouter(prefix="/label-printer")
@@ -26,8 +26,9 @@ admin = APIRouter(dependencies=[RequirePermission("admin:plugins_manage")])
 STATE = DATA_DIR / "plugin_state" / "label_printer.json"
 
 
-DRIVERS = {"550t": dymo, "ql720nw": brother, "ipp": generic}
-BY_ROLL = {roll: driver for driver in DRIVERS.values() for roll in driver.ROLLS}
+DRIVERS = {"450t": dymo450, "550t": dymo, "ql720nw": brother, "ipp": generic}
+# Both DYMO models share the same preview geometry and sample renderer.
+BY_ROLL = {roll: driver for driver in (dymo, brother, generic) for roll in driver.ROLLS}
 Roll = Literal[*BY_ROLL]
 Fingerprint = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
@@ -58,8 +59,10 @@ class Settings(BaseModel):
             if self.model != "ipp" or port != self.port or (
                     host.replace(".", "").isdigit() and host != str(self.ip)):
                 raise ValueError("Check the IPP address and port.")
-        if self.snmp and (self.model != "ql720nw" or self.raw_only):
-            raise ValueError("SNMP requires Brother with send-only mode disabled.")
+        if self.model == "450t" and not self.snmp:
+            raise ValueError("The DYMO Print Server requires SNMP.")
+        if self.snmp and (self.model not in ("ql720nw", "450t") or self.raw_only):
+            raise ValueError("SNMP requires a supported printer with send-only mode disabled.")
         if self.raw_only and self.model != "ql720nw":
             raise ValueError("Send-only mode requires the Brother QL-720NW.")
         if self.roll not in DRIVERS[self.model].ROLLS:
@@ -277,7 +280,7 @@ async def capabilities(db: DBSession, response: Response, principal=Depends(clie
     _, grant = await access.authorize(STATE, db, principal)
     available = await access.allowed(db, grant)
     settings = config()
-    names = {"550t": "DYMO LabelWriter 550 Turbo", "ql720nw": "Brother QL-720NW", "ipp": "IPP"}
+    names = {"450t": "DYMO LabelWriter 450 Turbo", "550t": "DYMO LabelWriter 550 Turbo", "ql720nw": "Brother QL-720NW", "ipp": "IPP"}
     return dict(api_version=1, configured=settings is not None,
                 printer_name=(settings.printer_name or names[settings.model]) if settings else None,
                 templates=access.options(available),

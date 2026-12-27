@@ -1,13 +1,13 @@
 # FilaMan Label Printer
 
-Preview and print one label from FilaMan using a **generic IPP printer** or a dedicated RAW TCP driver for the **DYMO LabelWriter 550 Turbo** and **Brother QL-720NW**. Choose a sample or an existing spool and a saved FilaMan preset.
+Preview and print one label from FilaMan using a **generic IPP printer** or a dedicated RAW TCP driver for the **DYMO LabelWriter 450 Turbo with DYMO Print Server**, **DYMO LabelWriter 550 Turbo** or **Brother QL-720NW**. Choose a sample or an existing spool and a saved FilaMan preset.
 
 **Hardware validation is still pending.** Tests use simulated responses and a virtual CUPS IPP printer. Check the physical result before printing again.
 
 ## Requirements
 
 - A POSIX host such as the FilaMan Linux container. Spool previews require the FilaMan SVG label renderer. Samples work without it.
-- A printer reachable from the FilaMan server at a private IPv4 address. DYMO requires two-way RAW communication. Brother supports separate SNMP status checks. Use a trusted local network.
+- A printer reachable from the FilaMan server at a private IPv4 address. The 450 Turbo requires SNMP on the external print server. The 550 Turbo requires two-way RAW communication. Brother supports separate SNMP status checks. Use a trusted local network.
 - Plugin administration requires `admin:plugins_manage`. Admin spool previews and printing also require `spools:read`. The client printing API requires a separate grant for each identity.
 
 The integration test uses FilaMan 3.14.2 on macOS. The plugin calls the FilaMan renderer directly, so check the spool preview after upgrading FilaMan.
@@ -30,13 +30,13 @@ When switching to Quick print or following a regular FilaMan link, choose **Save
 
 ## Find a printer via IPP
 
-Open **Settings → Find printers**. New configurations default to **Generic (IPP/IPPS)** on port 631. The dedicated DYMO driver hides IPP discovery. Enter the DYMO address manually or switch to **Generic (IPP/IPPS)** to search for another printer. When the browser URL contains a private IPv4 address, the dialog suggests addresses 1 to 254 in the same /24. Check the range before starting. This is a suggestion based on the URL, not a detected network mask. For hostnames and public URLs both fields start empty.
+Open **Settings → Find printers**. New configurations default to **Generic (IPP/IPPS)** on port 631. Both dedicated DYMO drivers hide IPP discovery. Enter the DYMO address manually or switch to **Generic (IPP/IPPS)** to search for another printer. When the browser URL contains a private IPv4 address, the dialog suggests addresses 1 to 254 in the same /24. Check the range before starting. This is a suggestion based on the URL, not a detected network mask. For hostnames and public URLs both fields start empty.
 
 **Start search** runs Bonjour discovery for IPP and IPPS on the FilaMan server. If both range fields are filled, the server also requests IPP printer attributes from `ipp://<address>:631/ipp/print` at up to 256 private IPv4 addresses. This works without multicast if the container can reach the printers directly. Leave both fields empty for Bonjour alone. Results appear in batches. Stopping or closing the dialog prevents further batches. Up to 16 pending queries may finish.
 
 Select a result to inspect its model, state, resolutions, media and document formats. Some devices omit attributes. If a device is missing, expand **Enter an address manually** and try a private IPv4 address, a resolvable hostname or a full URI such as `ipps://label.local:631/ipp/print`. If the printer returns HTTP 426, discovery and manual inspection try IPPS on the same host, port and path. If inspection fails, check the resolved request URI, elapsed time and any HTTP or IPP status code shown in the dialog.
 
-**Apply** fills the form without saving. The dedicated Brother and DYMO drivers take priority for recognized models and use RAW port 9100. After explicit certificate approval, the plugin keeps IPPS and requires a compatible generic format. Other printers advertising PWG Raster or PDF are candidates for the generic driver. The plugin manager installs `zeroconf` for discovery.
+**Apply** fills the form without saving. The dedicated Brother and DYMO 550 Turbo drivers take priority for recognized models and use RAW port 9100. After explicit certificate approval, the plugin keeps IPPS and requires a compatible generic format. Other printers advertising PWG Raster or PDF are candidates for the generic driver. The plugin manager installs `zeroconf` for discovery.
 
 ## Self-signed IPPS certificates
 
@@ -60,7 +60,7 @@ Each request submits one IPP Print-Job. After acceptance, the plugin checks the 
 
 ## Dedicated RAW drivers
 
-1. Open **Settings** and select **DYMO LabelWriter 550 Turbo (RAW)** or **Brother QL-720NW (RAW)**. Enter the printer’s IP address and RAW port. The default is `9100`. Check the port against your existing printer queue.
+1. Open **Settings** and select **DYMO LabelWriter 450 Turbo (RAW + SNMP)**, **DYMO LabelWriter 550 Turbo (RAW)** or **Brother QL-720NW (RAW)**. Enter the printer’s IP address and RAW port. The default is `9100`. Check the port against your existing printer queue.
 2. Select the roll that matches the package number and save the settings. Verify the DYMO roll number manually. For Brother, select a status method and verify the roll type and length manually. The printer cuts each label automatically.
 
 | Roll | Width × length |
@@ -128,6 +128,14 @@ Keep `plugin_state/label_printer.sqlite3` on persistent local storage alongside 
 
 FilaScan integration is planned separately. Its clients can use the same API as other integrations.
 
+## DYMO LabelWriter 450 Turbo with DYMO Print Server
+
+This experimental driver targets a USB printer attached to an external DYMO Print Server. Select the 450 Turbo manually, enter the print server address and RAW port (default TCP 9100), select the physical roll and save. Switching from the 550 Turbo requires changing the driver. The server cannot verify the model or roll for this profile.
+
+**Check status** reads only `hrPrinterStatus.1` and `hrPrinterDetectedErrorState.1` using SNMPv1 on UDP 161 with community `public`. No RAW connection is opened during this check. Each print repeats the check. Only idle (3) with no reported error bits allows sending. An empty error string is accepted because the server returns it even when idle. It does not guarantee that labels are loaded. Unknown (2), busy, missing or malformed responses and reported errors block printing.
+
+Start with one sample and check orientation, margins, feed and QR readability. The driver sends one 300 dpi raster job without a RAW status query. The server does not confirm physical output. Check the printer before retrying an unconfirmed job. No retries or offline queue are added.
+
 ## DYMO LabelWriter 550 Turbo
 
 Use the built-in Ethernet interface and a bidirectional RAW port. **Check status** sends ESC A with no lock. Printing requests a lock and requires a complete 32-byte status reply. If the printer reports wake-up state 4 without a job or error ID, the plugin waits three seconds and repeats the request once. It never resends label data or forces another job to end.
@@ -161,7 +169,7 @@ Select **Check status** on the FilaMan installation that will send the print job
 - **TCP connection** (4 seconds). The server could not reach the selected service. Verify the printer address, RAW port and routing from the FilaMan server or container. A connection from a laptop may follow a different route.
 - **Wait for printer status** (5 seconds). The connection opened but the server did not receive a complete 32-byte packet. Check whether the RAW service supports two-way communication.
 - **Check printer response**. Check the model, roll and reported error flags.
-- **Wait for print confirmation** (20 seconds for Brother, 5 for DYMO). The label may already have printed. Inspect the printer before retrying.
+- **Wait for print confirmation** (20 seconds for Brother, 5 for DYMO 550 Turbo). The label may already have printed. Inspect the printer before retrying.
 
 ## Appearance
 
@@ -190,15 +198,17 @@ Run `node tests/theme-frame.cjs` to check the embedded themes, live color overri
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.8.2.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.9.0.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.8.2`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.9.0`. The release job publishes the tested ZIP and checksum.
 
 ## References
 
 - [Brother QL-720NW Raster Command Reference](https://download.brother.com/welcome/docp000698/cv_ql600710720_eng_raster_102.pdf)
 - [FilaMan label API](https://github.com/Fire-Devils/filaman-system/blob/main/docs/label-api.md)
+- [DYMO LabelWriter 450 Series Technical Reference](https://download.dymo.com/dymo/technical-data-sheets/LW%20450%20Series%20Technical%20Reference.pdf)
+- [DYMO Print Server User Guide](https://download.dymo.com/dymo/user-guides/Print_Server/LWPrintServer_UserGuide_en-US.pdf)
 - [DYMO LabelWriter 550 Series Technical Reference](https://download.dymo.com/dymo/user-guides/LabelWriter/LW550Series/LW%20550%20Technical%20Reference.pdf)
 - [DYMO Linux driver](https://github.com/dymosoftware/Drivers/tree/main/LW5xx_Linux/src/lw)
 

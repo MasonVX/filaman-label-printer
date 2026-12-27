@@ -22,7 +22,7 @@ def sample(roll):
     return make_sample(roll, *ROLLS[roll], image_size(roll))
 
 
-def encode(image, job_id):
+def raster_data(image):
     # Feed left to right, bit 7 is the bottom dot. Pad at the top in white.
     pins = (image.height + 7) // 8 * 8
     if not 0 < pins <= 672 or image.width < 1 or image.mode != "1":
@@ -30,6 +30,11 @@ def encode(image, job_id):
     raster = Image.new("1", (pins, image.width), 1)
     raster.paste(image.transpose(Image.Transpose.ROTATE_270))
     data = bytes(b ^ 255 for b in raster.tobytes())
+    return pins, data
+
+
+def encode(image, job_id):
+    pins, data = raster_data(image)
     # As in DYMO's LW5xx_Linux LabelWriterDriverV2: normal density,
     # graphics mode, die-cut media, one-based label index, bottom alignment.
     return (b"\x1bs" + struct.pack("<I", job_id) + b"\x1be\x1bi\x1bL\x00\x00\x1bn\x01\x00"

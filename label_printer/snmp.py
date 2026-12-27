@@ -1,4 +1,4 @@
-"""Read-only SNMPv1 for the five QL-720NW objects observed on device index 1."""
+"""Read-only SNMPv1 for Brother and DYMO Print Server on device index 1."""
 import re
 import secrets
 import socket
@@ -17,6 +17,7 @@ FIELDS = tuple(
         ((43, 10, 2, 1, 4, 1, 1), 65),  # prtMarkerLifeCount
     ]
 )
+DYMO_FIELDS = FIELDS[1:3]  # Only hrPrinterStatus.1 and hrPrinterDetectedErrorState.1
 COMMUNITY = b"public"
 ZERO = b"\x02\x01\x00"
 
@@ -27,8 +28,8 @@ def tlv(tag, data):
     return bytes([tag]) + length + data
 
 
-def request(request_id):
-    bindings = b"".join(tlv(48, tlv(6, oid) + b"\x05\x00") for oid, _ in FIELDS)
+def request(request_id, fields=FIELDS):
+    bindings = b"".join(tlv(48, tlv(6, oid) + b"\x05\x00") for oid, _ in fields)
     pdu = tlv(2, request_id) + ZERO * 2 + tlv(48, bindings)
     return tlv(48, ZERO + tlv(4, COMMUNITY) + tlv(160, pdu))
 
@@ -67,7 +68,7 @@ class Reader:
         return child
 
 
-def decode(data, request_id):
+def decode(data, request_id, fields=FIELDS):
     message = Reader(data).last(48)
     if message.number() != 0 or message.read(4) != COMMUNITY:
         raise ValueError
@@ -78,7 +79,7 @@ def decode(data, request_id):
         raise PrinterError("snmp_objects")
     bindings = response.last(48)
     values = []
-    for oid, tag in FIELDS:
+    for oid, tag in fields:
         item = Reader(bindings.read(48))
         if item.read(6) != oid:
             raise ValueError
@@ -87,6 +88,13 @@ def decode(data, request_id):
             raise ValueError
     if bindings.data:
         raise ValueError
+    if fields == DYMO_FIELDS:
+        state, flags = values
+        # The print server returns an empty OCTET STRING even when idle.
+        if state not in range(1, 6) or len(flags) > 8:
+            raise ValueError
+        return dict(state=state, flags=flags.hex(), media="unknown",
+                    ready=state == 3 and not any(flags))
     model, state, flags, media, count = values
     if model.strip(b" \x00").upper() != b"BROTHER QL-720NW":
         raise PrinterError("wrong_model")
@@ -100,7 +108,7 @@ def decode(data, request_id):
                 length=int(match[2]) if match else None, counter=count)
 
 
-def read(ip, trace, timeout=4):
+def read(ip, trace, timeout=4, *, fields=FIELDS):
     remaining_timeout(timeout)
     request_id = (secrets.randbelow(0x7f000000) + 0x01000000).to_bytes(4, "big")
     try:
@@ -108,11 +116,11 @@ def read(ip, trace, timeout=4):
             sock.settimeout(remaining_timeout(timeout))
             sock.connect((str(ip), 161))
             sock.settimeout(remaining_timeout(timeout))
-            sock.send(request(request_id))
+            sock.send(request(request_id, fields))
             sock.settimeout(remaining_timeout(timeout))
             data = sock.recv(4096)
         trace.received += len(data)
-        return decode(data, request_id)
+        return decode(data, request_id, fields)
     except ValueError as exc:
         raise PrinterError("snmp_invalid") from exc
     except TimeoutError:

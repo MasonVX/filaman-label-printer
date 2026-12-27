@@ -14,7 +14,7 @@ const assert = require('node:assert/strict');
       templates:[{id:'default',name:'Default'},{id:'preset:7',name:'Blue'}],
       grants:[{identity:'user:2',template_ids:['default'],default_template_id:'default',editable:false}]
     };
-    let blocked = true, saves = 0, rejectSave = false, config = {model:"ql720nw",ip:"192.168.10.8",port:9100,roll:"DK-22205",snmp:true};
+    let blocked = true, dymoIdle = false, saves = 0, rejectSave = false, config = {model:"ql720nw",ip:"192.168.10.8",port:9100,roll:"DK-22205",snmp:true};
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', m => { if (/confirm|allow-modals/.test(m.text())) errors.push(m.text()); });
     await page.route('**/*', async route => {
@@ -78,8 +78,16 @@ const assert = require('node:assert/strict');
       if (path.includes('/preview') || path.endsWith('.png')) return route.fulfill({
         contentType:'image/svg+xml', headers:{'X-Preview-Id':'id7'},
         body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="62"/>'});
-      if (path.endsWith('/status')) return route.fulfill({json:{
-        state:0, head:0, media:'ready', ready:true, sku:'99010', remaining:137}});
+      if (path.endsWith('/status')) {
+        if (req.postDataJSON().model === '450t') {
+          assert.equal(req.postDataJSON().snmp,true);
+          assert.equal(req.postDataJSON().raw_only,false);
+          const status = {state:dymoIdle ? 3 : 2,
+            flags:'',media:'unknown',ready:dymoIdle};
+          return route.fulfill({json:status});
+        }
+        return route.fulfill({json:{state:0,head:0,media:'ready',ready:true,sku:'99010',remaining:137}});
+      }
       if (path.endsWith('/print')) {
         jobs.push([path, req.postDataJSON().snmp, req.headers()['x-preview-id']]);
         if (req.postDataJSON().model === 'ipp') {
@@ -88,6 +96,11 @@ const assert = require('node:assert/strict');
           return route.fulfill({json:{job:117,confirmed:true}});
         }
         if (req.postDataJSON().model === '550t') return route.fulfill({json:{job:112}});
+        if (req.postDataJSON().model === '450t') {
+          assert.equal(req.postDataJSON().snmp,true);
+          assert.equal(req.postDataJSON().raw_only,false);
+          return route.fulfill({json:{confirmed:false}});
+        }
         if (blocked) return route.fulfill({status:502,json:{detail:{code:'roll_mismatch',diagnostics:{
           stage:'snmp_status',target:'192.168.10.8:161 UDP',steps:[],received:100,stage_ms:8,elapsed_ms:8,print_started:false}}}});
         return route.fulfill({json:{counter_before:398,counter_after:399,confirmed:false}});
@@ -240,7 +253,7 @@ const assert = require('node:assert/strict');
     assert.equal(await el('model').inputValue(), 'ql720nw');
     assert.equal(await el('model').locator('option:checked').textContent(),'Brother QL-720NW (RAW)');
     assert.deepEqual(await el('model').locator('option').allTextContents(),
-      ['Generisch (IPP/IPPS)','Brother QL-720NW (RAW)','DYMO LabelWriter 550 Turbo (RAW)']);
+      ['Generisch (IPP/IPPS)','Brother QL-720NW (RAW)','DYMO LabelWriter 550 Turbo (RAW)','DYMO LabelWriter 450 Turbo (RAW + SNMP)']);
     assert.equal(await el('ip').inputValue(), '192.168.10.11');
     assert.equal(await el('port').inputValue(), '9100');
     assert.equal(saves,previousSaves);
@@ -289,6 +302,23 @@ const assert = require('node:assert/strict');
     await el('quickPrinter').getByText('Werkstatt').waitFor();
     assert(await el('saveBar').isHidden());
     assert.equal(jobs.length,6);
+    await el('openSettings').click();
+    await el('model').selectOption('450t');
+    assert.equal(await el('port').inputValue(),'9100');
+    assert(await el('openDiscovery').isHidden());
+    assert(await el('brotherOptions').isHidden());
+    assert.deepEqual(await el('roll').locator('option').allTextContents(),
+      ['99010 · 28 × 89 mm','99012 · 36 × 89 mm','99014 · 54 × 101 mm']);
+    await el('status').click();
+    await el('connection').getByText(/Unbekannt/).waitFor();
+    dymoIdle = true;
+    await el('status').click();
+    await el('connection').getByText(/Im Leerlauf/).waitFor();
+    assert.doesNotMatch(await el('connection').textContent(),/Zähler|Restetiketten|SKU/);
+    await el('sample').click();
+    await el('print').click();
+    await el('confirmPrint').click();
+    await el('result').getByText(/Ausdruck unbestätigt/).waitFor();
     await page.route('**/label-printer/config', route => route.fulfill({body:'null',contentType:'application/json'}));
     await page.goto('http://test.local/');
     await el('openSettings').click();
