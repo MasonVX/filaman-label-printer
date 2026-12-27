@@ -1,7 +1,18 @@
 """LabelWriter 450 Turbo via DYMO Print Server (450 Technical Reference, pp. 8–19)."""
 from . import snmp
-from .common import PrinterError, dots, exchange, send_bytes
-from .dymo import ROLLS, image_size, raster_data, sample
+from .common import PrinterError, dots, exchange, make_sample, send_bytes
+from .dymo import ROLLS as SHARED_ROLLS, raster_data
+
+ROLLS = {**SHARED_ROLLS, "11354": (32, 57)}
+
+
+def image_size(roll):
+    height, length = ROLLS[roll]
+    return dots(length - 14), dots(height)
+
+
+def sample(roll):
+    return make_sample(roll, *ROLLS[roll], image_size(roll))
 
 
 def encode(image, roll):

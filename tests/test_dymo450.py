@@ -68,7 +68,7 @@ class Dymo450Tests(unittest.TestCase):
         conn.sendall.assert_called_once()
 
     def test_wire_format_all_sizes(self):
-        for roll, stride, limit in [("99010", 42, 1110), ("99012", 54, 1110), ("99014", 80, 1252)]:
+        for roll, stride, limit in [("11354", 48, 732), ("99010", 42, 1110), ("99012", 54, 1110), ("99014", 80, 1252)]:
             image = Image.new("1", dymo450.image_size(roll), 1)
             image.putpixel((0, image.height-1), 0)
             data = dymo450.encode(image, roll)

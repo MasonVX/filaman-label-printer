@@ -80,6 +80,7 @@ const assert = require('node:assert/strict');
         body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="62"/>'});
       if (path.endsWith('/status')) {
         if (req.postDataJSON().model === '450t') {
+          assert.equal(req.postDataJSON().roll,'11354');
           assert.equal(req.postDataJSON().snmp,true);
           assert.equal(req.postDataJSON().raw_only,false);
           const status = {state:dymoIdle ? 3 : 2,
@@ -97,6 +98,7 @@ const assert = require('node:assert/strict');
         }
         if (req.postDataJSON().model === '550t') return route.fulfill({json:{job:112}});
         if (req.postDataJSON().model === '450t') {
+          assert.equal(req.postDataJSON().roll,'11354');
           assert.equal(req.postDataJSON().snmp,true);
           assert.equal(req.postDataJSON().raw_only,false);
           return route.fulfill({json:{confirmed:false}});
@@ -308,7 +310,8 @@ const assert = require('node:assert/strict');
     assert(await el('openDiscovery').isHidden());
     assert(await el('brotherOptions').isHidden());
     assert.deepEqual(await el('roll').locator('option').allTextContents(),
-      ['99010 · 28 × 89 mm','99012 · 36 × 89 mm','99014 · 54 × 101 mm']);
+      ['11354 · 32 × 57 mm','99010 · 28 × 89 mm','99012 · 36 × 89 mm','99014 · 54 × 101 mm']);
+    await el('roll').selectOption('11354');
     await el('status').click();
     await el('connection').getByText(/Unbekannt/).waitFor();
     dymoIdle = true;

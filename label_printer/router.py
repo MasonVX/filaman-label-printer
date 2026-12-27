@@ -28,7 +28,7 @@ STATE = DATA_DIR / "plugin_state" / "label_printer.json"
 
 DRIVERS = {"450t": dymo450, "550t": dymo, "ql720nw": brother, "ipp": generic}
 # Both DYMO models share the same preview geometry and sample renderer.
-BY_ROLL = {roll: driver for driver in (dymo, brother, generic) for roll in driver.ROLLS}
+BY_ROLL = {roll: driver for driver in DRIVERS.values() for roll in driver.ROLLS}
 Roll = Literal[*BY_ROLL]
 Fingerprint = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
