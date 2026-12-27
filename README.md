@@ -65,7 +65,7 @@ Each request submits one IPP Print-Job. After acceptance, the plugin checks the 
 
 | Roll | Width × length |
 | --- | --- |
-| 11354 / S0722540 (450 Turbo) | 32 × 57 mm |
+| 11354 / S0722540 (450 Turbo) | 57 × 32 mm (wide edge across the print head) |
 | 99010 | 28 × 89 mm |
 | 99012 | 36 × 89 mm |
 | 99014 | 54 × 101 mm |
@@ -199,10 +199,10 @@ Run `node tests/theme-frame.cjs` to check the embedded themes, live color overri
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.9.2.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.9.3.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.9.2`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.9.3`. The release job publishes the tested ZIP and checksum.
 
 ## References
 

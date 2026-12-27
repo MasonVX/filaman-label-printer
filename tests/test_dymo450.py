@@ -93,8 +93,20 @@ class Dymo450Tests(unittest.TestCase):
         self.assertTrue(error.exception.uncertain)
         conn.sendall.assert_called_once()
 
-    def test_wire_format_all_sizes(self):
-        for roll, stride, limit in [("11354", 48, 732), ("99010", 42, 1110), ("99012", 54, 1110), ("99014", 80, 1252)]:
+    def test_11354_feeds_short_edge_and_preserves_preview_orientation(self):
+        image = Image.new("1", dymo450.image_size("11354"), 1)
+        self.assertEqual(image.size, (672, 319))
+        image.putpixel((0, 0), 0)
+        image.putpixel((671, 1), 0)
+        data = dymo450.encode(image, "11354")
+        header = b"\x1bh\x1be\x1bL" + (437).to_bytes(2, "big") + b"\x1bB\0\x1bD\x54"
+        first = b"\x16\x80" + bytes(83)
+        second = b"\x16" + bytes(83) + b"\x01"
+        blank = b"\x16" + bytes(84)
+        self.assertEqual(data, header + first + second + blank * 317 + b"\x1bE")
+
+    def test_address_rolls_keep_their_rotation(self):
+        for roll, stride, limit in [("99010", 42, 1110), ("99012", 54, 1110), ("99014", 80, 1252)]:
             image = Image.new("1", dymo450.image_size(roll), 1)
             image.putpixel((0, image.height-1), 0)
             data = dymo450.encode(image, roll)

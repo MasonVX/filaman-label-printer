@@ -84,7 +84,7 @@ def make_sample(roll, height, length, size):
         "fffffff8fffffff8fffffff8fffffff8f01bc078f7db5f78f4565178f456d178f4565178f7d15f78f0154078fff47ff8f41f41f8f6e96778f48ce8f8f3eba178fe0ab6f8fff723f8f01d7cf8f7d339f8f4566e78f45225f8f45439f8f7d8b9f8f01334f8fffffff8fffffff8fffffff8fffffff8"))
     code = qr.resize((qr.width*7, qr.height*7), Image.Resampling.NEAREST)
     image.paste(code, (width-margin-12-code.width, (image.height-code.height)//2))
-    if width < dots(50):
+    if width < dots(60):
         for offset, size, line in [(-55, 37, "FilaMan"), (0, 22, f"TEST   {roll}"),
                                    (40, 21, f"{height} x {length} mm")]:
             draw.text((margin+16, image.height//2+offset), line, fill=0,
