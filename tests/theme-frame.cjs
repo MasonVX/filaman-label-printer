@@ -65,6 +65,9 @@ const fonts = [400,500,600,700].map(w =>
       assert.deepEqual(actual, normalized, theme);
       if (process.env.THEME_SHOTS) await page.screenshot({path:path.join(process.env.THEME_SHOTS,theme+'.png')});
     }
+    // A stylesheet may finish loading after the plugin, without changing data-theme.
+    await page.addStyleTag({url:'data:text/css,'+encodeURIComponent('html:root[data-theme="dark"]{--accent:#226688}')});
+    await frame.waitForFunction(()=>getComputedStyle(document.querySelector('#quickPrint')).backgroundColor==='rgb(34, 102, 136)');
     // A nonstandard accent distinguishes host values from a copied fallback palette.
     await page.evaluate(() => {
       document.documentElement.style.setProperty('--accent','#ad39ef');

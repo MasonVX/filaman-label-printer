@@ -861,12 +861,23 @@ function syncHostTheme() {
 const themeHost = syncHostTheme();
 if (themeHost) {
   const themeObserver = new MutationObserver(syncHostTheme);
-  themeObserver.observe(themeHost,{attributes:true,attributeFilter:['data-theme','style','class']});
-  window.addEventListener('pagehide',() => themeObserver.disconnect());
+  const hostDocument = themeHost.ownerDocument;
+  function onStylesheetLoad(event) {
+    if (event.target.matches?.('link[rel~="stylesheet"]')) syncHostTheme();
+  }
+  function watchTheme() {
+    themeObserver.observe(themeHost,{attributes:true,attributeFilter:['data-theme','style','class']});
+    hostDocument.addEventListener('load',onStylesheetLoad,true);
+  }
+  watchTheme();
+  window.addEventListener('pagehide',() => {
+    themeObserver.disconnect();
+    hostDocument.removeEventListener('load',onStylesheetLoad,true);
+  });
   window.addEventListener('pageshow',event => {
     if (event.persisted) {
       syncHostTheme();
-      themeObserver.observe(themeHost,{attributes:true,attributeFilter:['data-theme','style','class']});
+      watchTheme();
     }
   });
 }
