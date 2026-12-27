@@ -163,6 +163,10 @@ Select **Check status** on the FilaMan installation that will send the print job
 - **Check printer response**. Check the model, roll and reported error flags.
 - **Wait for print confirmation** (20 seconds for Brother, 5 for DYMO). The label may already have printed. Inspect the printer before retrying.
 
+## Appearance
+
+When embedded in FilaMan, Label Printer uses the active theme and reads selected CSS variables from the same-origin host. It follows changes between Brand, Dark and Light. The local `/plugin-fonts.css` stylesheet provides Space Grotesk. Standalone pages and older installations can fall back to built-in colors and system fonts.
+
 ## Languages
 
 Label Printer uses your FilaMan profile language. It reads FilaMan’s cached language while the profile loads or if the profile is unavailable. Unsupported languages fall back to English. After changing your language in FilaMan, reopen the plugin to apply it.
@@ -181,13 +185,15 @@ python scripts/build_release.py
 
 Run `node tests/quick-frame.cjs` to exercise spool search, preview and printing with simulated responses. Run `node tests/plugin-frame.cjs` with Chrome and `playwright-core` installed to exercise confirmation, cancellation and simulated printing inside the FilaMan iframe sandbox.
 
+Run `node tests/theme-frame.cjs` to check the embedded themes, live color overrides and standalone fallback. This test also needs the FilaMan frontend checkout with its installed dependencies. Set `FILAMAN_FRONTEND` if it is outside `../filaman-system/frontend`.
+
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.8.1.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-0.8.2.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.8.1`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v0.8.2`. The release job publishes the tested ZIP and checksum.
 
 ## References
 

@@ -21,6 +21,7 @@ const assert = require('node:assert/strict');
       const req = route.request(), path = new URL(req.url()).pathname;
       if (path === '/') return route.fulfill({contentType:'text/html', body:
         '<a href="/host-page">Host page</a><iframe id="plugin-frame" style="width:360px;height:740px" sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-downloads allow-popups-to-escape-sandbox" src="/plugin-page/label-printer"></iframe>'});
+      if (path === '/plugin-fonts.css') return route.fulfill({contentType:'text/css',body:''});
       if (path === '/plugin-page/label-printer') return route.fulfill({path:'label_printer/page.html',contentType:'text/html'});
       if (path === '/api/v1/spools') return route.fulfill({json:{items:[],total:0}});
       if (path.endsWith('/me')) return route.fulfill({json:{language:'de'}});

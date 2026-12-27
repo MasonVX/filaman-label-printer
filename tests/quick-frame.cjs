@@ -25,6 +25,7 @@ const assert = require('node:assert/strict');
         <style>body{margin:0}iframe{width:100%;height:100vh;border:0}</style>
         <iframe sandbox="allow-same-origin allow-scripts allow-forms allow-popups"
           src="/plugin-page/label-printer"></iframe>`});
+      if (path === '/plugin-fonts.css') return route.fulfill({contentType:'text/css',body:''});
       if (path === '/plugin-page/label-printer') return route.fulfill({path:'label_printer/page.html',contentType:'text/html'});
       if (path === '/logo.png' || path.endsWith('.svg')) return route.fulfill({
         contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'});
