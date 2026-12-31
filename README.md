@@ -68,6 +68,8 @@ For this endpoint the exact certificate fingerprint replaces the usual CA and ho
 2. Check the selected size. When the printer reports loaded media, the plugin prefers a matching profile. A4 and US Letter print one 100 × 62 mm label per sheet with a 10 mm offset from the upper left. The preview shows only the label. Other supported labels rotate as needed to fit the advertised media dimensions. Use **Find printers** again to refresh the list of supported sizes after a roll change.
 3. Choose **Check status** and print one sample before saving. Quick print and authorized API clients use the saved configuration.
 
+For slow IPP prints, expand the connection diagnostics after a sample print. The request size includes IPP attributes. A completed upload does not prove that the printer accepted or printed the job. If the response times out, check the device before sending another label. The plugin never resends the job automatically.
+
 Before each job the driver checks for an idle printer accepting jobs, a matching advertised media size and a compatible document format. The driver prefers compatible monochrome PWG Raster, then PDF, then Apple Raster (`image/urf`, W8 grayscale). Raster output requires 300 or 600 dpi. If a URF printer omits color capabilities, the driver assumes W8 and uses the reported resolution. Printer authentication and color-only URF are unsupported. No job is resent in another format.
 
 **Loaded media.** The inspector, status check and print preflight read IPP `media-col-ready` (structured dimensions in hundredths of a millimetre) and `media-ready`. When a single supported profile matches the reported size, **Apply** preselects it. Review and save the selection. A subsequent status check or print never changes your saved size. A reported mismatch stops the job before transmission. Width alone can rule out a different width but cannot prove the roll type or length. If the printer reports no usable size, verify the stock manually.
@@ -223,10 +225,10 @@ Run `node tests/theme-frame.cjs` to check the embedded themes, live color overri
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-1.1.2.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-1.1.3.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v1.1.2`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v1.1.3`. The release job publishes the tested ZIP and checksum.
 
 ## References
 

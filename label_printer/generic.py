@@ -1,13 +1,14 @@
 """One IPP Print-Job per label. No system queue or automatic retry."""
 import asyncio
 import io
+import re
 import struct
 
 import httpx
 from PIL import Image
 
 from . import ipp, snmp, media as stock
-from .common import PrinterError, dots, make_sample, remaining_timeout
+from .common import PrinterError, Trace, dots, make_sample, remaining_timeout
 from .media import ROLLS, dimensions, media_name
 
 URF = "image/urf"
@@ -90,10 +91,31 @@ def urf(page, dpi):
     # Apple Raster: one grayscale, single-sided page, normal quality.
     header = struct.pack(">8sI4B8x3I8x", b"UNIRAST\0", 1, 8, 0, 1, 4,
                          page.width, page.height, dpi)
-    return compress_rows(bytearray(header), page.convert("L").tobytes(), page.width)
+    return compress_rows(bytearray(header), page.convert("L").tobytes(), page.width, compact=True)
 
 
-def compress_rows(out, pixels, stride):
+# Apple Raster W8 has one byte per pixel. Split at solid runs so a small
+# glyph does not turn 128 mostly white pixels into a literal block.
+_RUN = re.compile(rb"(.)\1{2,127}", re.DOTALL)
+
+
+def compact_row(out, row):
+    start = 0
+    for run in _RUN.finditer(row):
+        literals(out, row[start:run.start()])
+        out.extend((run.end() - run.start() - 1, row[run.start()]))
+        start = run.end()
+    literals(out, row[start:])
+
+
+def literals(out, data):
+    for i in range(0, len(data), 128):
+        block = data[i:i+128]
+        out.append(0 if len(block) == 1 else 257 - len(block))
+        out.extend(block)
+
+
+def compress_rows(out, pixels, stride, *, compact=False):
     # Repeat identical rows up to 256 times. Encode each line in blocks of <=128 bytes.
     pos = 0
     while pos < len(pixels):
@@ -104,6 +126,9 @@ def compress_rows(out, pixels, stride):
             repeat += 1
             pos += stride
         out.append(repeat)
+        if compact:
+            compact_row(out, row)
+            continue
         for i in range(0, stride, 128):
             block = row[i:i+128]
             if block.count(block[:1]) == len(block):
@@ -211,7 +236,13 @@ async def execute(config, printing, image):
     ip = str(config.ip)
     scheme, host, _, path = ipp.endpoint(config.ipp_uri or ip)
     target = scheme, host, config.port, path, ip
-    started = False
+    trace = Trace(config)
+    trace.stage = "ippPreflight"
+    details = {"received": None}
+
+    def diagnostics():
+        return {**trace.report(), **details}
+
     try:
         async with ipp.printer_client(getattr(config, "certificate_sha256", None), 5) as client:
             info = await asyncio.wait_for(ipp.read_printer(client, *target), remaining_timeout(6))
@@ -221,6 +252,7 @@ async def execute(config, printing, image):
             fmt, dpi, kind = choose_format(attrs)
             media = media_name(config.roll, attrs["media-supported"] or attrs["media-ready"])
             custom = config.roll.startswith("roll-")
+            trace.step("ippMediaCheck")
             sizes, source = await detect_media(attrs, ip, getattr(config, "ipp_snmp", False))
             detected = media_info(sizes, source)
             if not media or (sizes and not stock.matches(config.roll, sizes)):
@@ -233,30 +265,41 @@ async def execute(config, printing, image):
                           media=media, media_reported=bool(sizes), **detected, dpi=dpi, reasons=attrs["printer-state-reasons"],
                           ready=state == 3 and attrs["printer-is-accepting-jobs"] == [True])
             if not printing:
-                return status
+                trace.step("done")
+                return dict(status, diagnostics=diagnostics())
             if not status["ready"]:
                 raise PrinterError("not_ready", status)
+            trace.step("ippEncode")
             data = document(image if image is not None else sample(config.roll),
                             config.roll, media, fmt, dpi, kind)
             payload = print_job(info["uri"], fmt, media, data,
                                 custom_roll=config.roll if custom else None)
             timeout = remaining_timeout(15)
-            started = True
-            response = await asyncio.wait_for(ipp.exchange(client, *target, payload), timeout)
+            details.update(request_bytes=len(payload), document_format=fmt, roll=config.roll)
+            trace.step("ippSubmit")
+            trace.print_started = True
+            response = await asyncio.wait_for(
+                ipp.exchange(client, *target, payload, submission=trace, timeout=timeout), timeout)
+            details["received"] = len(response)
             if response[:1] in (b"\x01", b"\x02") and response[2:3] in (b"\x04", b"\x05") and response[4:8] == b"\0\0\0\1":
                 raise PrinterError("ippRejected")
             reply = ipp.parse(response, job=True)
             if len(reply["job-id"]) != 1 or not 0 < reply["job-id"][0] <= 0x7fffffff:
                 raise ValueError
             job = reply["job-id"][0]
+            trace.step("ippConfirm")
             confirmed = await confirm_job(client, target, info, reply, job)
-            return dict(job=job, confirmed=confirmed)
+            trace.step("done")
+            return dict(job=job, confirmed=confirmed, diagnostics=diagnostics())
+    except PrinterError as exc:
+        exc.diagnostics = diagnostics()
+        raise
     except ipp.CertificateChanged as exc:
         raise PrinterError("ippCertChanged") from exc
     except (TimeoutError, httpx.TimeoutException) as exc:
-        raise PrinterError("timeout", uncertain=started) from exc
+        raise PrinterError("timeout", uncertain=trace.print_started, diagnostics=diagnostics()) from exc
     except (httpx.HTTPError, OSError, ValueError) as exc:
-        raise PrinterError("disconnected", uncertain=started) from exc
+        raise PrinterError("disconnected", uncertain=trace.print_started, diagnostics=diagnostics()) from exc
 
 
 def run(config, printing=False, image=None):

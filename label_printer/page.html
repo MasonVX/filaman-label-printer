@@ -516,6 +516,13 @@ const strings = {
     "details": "Connection diagnostics",
     "connect": "TCP connection",
     "send_query": "Send status request",
+    "ippPreflight": "IPP printer status",
+    "ippMediaCheck": "Check media",
+    "ippEncode": "Prepare print data",
+    "ippSubmit": "IPP submission",
+    "ippResponse": "Wait for Print-Job response",
+    "ippConfirm": "Check job status",
+    "ippBytes": "Request bytes",
     "wait_status": "Wait for printer status",
     "check_status": "Check printer response",
     "send_label": "Send label",
@@ -729,6 +736,13 @@ const strings = {
     "details": "Verbindungsdiagnose",
     "connect": "TCP-Verbindung",
     "send_query": "Statusabfrage senden",
+    "ippPreflight": "IPP-Druckerstatus",
+    "ippMediaCheck": "Medium prüfen",
+    "ippEncode": "Druckdaten aufbereiten",
+    "ippSubmit": "IPP-Auftrag übertragen",
+    "ippResponse": "Auf Print-Job-Antwort warten",
+    "ippConfirm": "Auftragsstatus prüfen",
+    "ippBytes": "Anfrage in Bytes",
     "wait_status": "Auf Druckerstatus warten",
     "check_status": "Druckerantwort prüfen",
     "send_label": "Etikett übertragen",
@@ -898,6 +912,7 @@ function diagnostics(id, data) {
   box.hidden = !data;
   if (!data) { box.querySelector('pre').textContent = ''; return; }
   const lines = [t('server')+' → '+data.target];
+  if (data.request_bytes) lines.push([data.document_format,data.roll,t('ippBytes')+' '+data.request_bytes].join(' · '));
   for (const step of data.steps) lines.push('✓ '+t(step.stage)+' · '+step.ms+' ms');
   if (data.snmp_states?.length) {
     lines.push('hrPrinterStatus.1 · '+data.snmp_states.map(n => t('state'+n)+' ('+n+')').join(' → '));
@@ -905,7 +920,7 @@ function diagnostics(id, data) {
   box.open = data.stage !== 'done';
   if (box.open) lines.push(t('stopped')+' · '+t(data.stage)+' · '+data.stage_ms+' ms');
   if (data.network_error) lines.push(data.network_error);
-  lines.push(t('received')+' '+data.received+' · '+t('total')+' '+data.elapsed_ms+' ms');
+  lines.push((data.received == null ? '' : t('received')+' '+data.received+' · ')+t('total')+' '+data.elapsed_ms+' ms');
   if (!data.print_started) lines.push(t('noPrint'));
   box.querySelector('pre').textContent = lines.join('\n');
 }

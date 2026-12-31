@@ -296,18 +296,30 @@ async def read_printer(client, scheme, host, port, path, ip):
     return dict(ip=ip, uri=uri, model=model, driver=driver, attributes=attrs)
 
 
-async def exchange(client, scheme, host, port, path, ip, payload):
+async def exchange(client, scheme, host, port, path, ip, payload, *, submission=None, timeout=None):
     # Pin the LAN address while preserving the DNS-SD hostname for TLS and IPP.
     authority = f"{host}:{port}"
     transport = "https" if scheme == "ipps" else "http"
     headers = {"Host": authority, "Content-Type": "application/ipp", "Accept-Encoding": "identity"}
     url = f"{transport}://{ip}:{port}{path}"
+    options = {}
+    extensions = {"sni_hostname": host}
+    if submission is not None:
+        # Keep the print response separate from subsequent job polling.
+        headers["Connection"] = "close"
+        options["timeout"] = timeout
+
+        async def record_upload(event, info):
+            if event.endswith(".send_request_body.complete"):
+                submission.step("ippResponse")
+
+        extensions["trace"] = record_upload
     if isinstance(client, aiohttp.ClientSession):
         if scheme != "ipps":
             raise ValueError
         try:
             async with client.post(url, headers=headers, data=payload, server_hostname=host,
-                                   allow_redirects=False) as response:
+                                   allow_redirects=False, **options) as response:
                 if not 200 <= response.status < 300:
                     raise httpx.HTTPStatusError("IPPS", request=httpx.Request("POST", url),
                                                 response=httpx.Response(response.status))
@@ -317,7 +329,7 @@ async def exchange(client, scheme, host, port, path, ip, payload):
         except aiohttp.ClientError as exc:
             raise httpx.TransportError("IPPS") from exc
     async with client.stream("POST", url, headers=headers,
-                             extensions={"sni_hostname": host}, content=payload) as response:
+                             extensions=extensions, content=payload, **options) as response:
         response.raise_for_status()
         return await read_body(response.aiter_raw())
 

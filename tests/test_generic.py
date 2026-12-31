@@ -135,10 +135,16 @@ class GenericPrinter(unittest.TestCase):
             generic.run(self.cfg, True)
         self.send.assert_awaited_once()
 
+    def check_job(self, result, confirmed):
+        trace = result.pop("diagnostics")
+        self.assertEqual(trace["stage"], "done")
+        self.assertTrue(trace["print_started"])
+        self.assertEqual(result, dict(job=23, confirmed=confirmed))
+
     def test_pwg_preflight_and_one_job(self):
         self.assertTrue(generic.run(self.cfg)["ready"])
         self.send.assert_not_awaited()
-        self.assertEqual(generic.run(self.cfg, True), dict(job=23, confirmed=False))
+        self.check_job(generic.run(self.cfg, True), False)
         self.send.assert_awaited_once()
         args = self.send.await_args.args
         self.assertEqual(args[1:-1], ("ipps", "printer.local", 8631, "/queue", "10.0.0.9"))
@@ -203,7 +209,7 @@ class GenericPrinter(unittest.TestCase):
         self.send.side_effect = [self.send.return_value, self.job_response(5, "job-printing"),
                                  self.job_response(9, "job-completed-successfully")]
         with patch("asyncio.sleep") as sleep:
-            self.assertEqual(generic.run(self.cfg, True), dict(job=23, confirmed=True))
+            self.check_job(generic.run(self.cfg, True), True)
         self.assertEqual([call.args for call in sleep.await_args_list], [(0.5,), (0.5,)])
         requests = [call.args[-1] for call in self.send.await_args_list]
         self.assertEqual([data[3] for data in requests], [2, 9, 9])
@@ -220,13 +226,13 @@ class GenericPrinter(unittest.TestCase):
             with self.subTest(response=response), patch("asyncio.sleep"):
                 self.send.reset_mock()
                 self.send.side_effect = [self.send.return_value, response]
-                self.assertEqual(generic.run(self.cfg, True), dict(job=23, confirmed=False))
+                self.check_job(generic.run(self.cfg, True), False)
                 self.assertEqual(self.send.await_count, 2)
 
     def test_confirmation_respects_deadline(self):
         self.attrs["operations-supported"].append(9)
         with patch.object(generic, "remaining_timeout", side_effect=[6, 15, 0.1]):
-            self.assertEqual(generic.run(self.cfg, True), dict(job=23, confirmed=False))
+            self.check_job(generic.run(self.cfg, True), False)
         self.send.assert_awaited_once()
 
     def test_changed_certificate_blocks_print(self):
@@ -237,3 +243,48 @@ class GenericPrinter(unittest.TestCase):
         self.assertEqual(err.exception.code, "ippCertChanged")
         self.assertFalse(err.exception.uncertain)
         self.send.assert_not_awaited()
+
+
+class RasterCompression(unittest.TestCase):
+    def test_lossless_w8_boundaries(self):
+        for row in [bytes(range(256)), b"a" * 129, b"\n" * 256, b"a" + b"b"*127 + b"c",
+                    b"abc" * 100 + b"x"*256, bytes(range(129)) + b"z"*4]:
+            encoded = bytearray()
+            generic.compact_row(encoded, row)
+            stream = iter(encoded)
+            pixels = bytearray()
+            for code in stream:
+                self.assertNotEqual(code, 128)
+                if code < 128:
+                    pixels.extend([next(stream)] * (1 + code))
+                else:
+                    pixels.extend(next(stream) for _ in range(257 - code))
+            self.assertEqual(pixels, row)
+
+
+class Submission(unittest.IsolatedAsyncioTestCase):
+    async def test_slow_print_response_uses_submission_timeout(self):
+        import asyncio
+        from label_printer.common import Trace
+
+        requests = []
+        async def receive(reader, writer):
+            try:
+                headers = await reader.readuntil(b"\r\n\r\n")
+                size = int(headers.lower().split(b"content-length: ")[1].splitlines()[0])
+                requests.append(await reader.readexactly(size))
+                await asyncio.sleep(0.2)
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                await writer.drain()
+            finally:
+                writer.close()
+
+        server = await asyncio.start_server(receive, "127.0.0.1", 0)
+        async with server, ipp.printer_client(None, 0.1) as client:
+            port = server.sockets[0].getsockname()[1]
+            trace = Trace(SimpleNamespace(ip="127.0.0.1", port=port))
+            reply = await ipp.exchange(client, "ipp", "localhost", port, "/ipp/print",
+                                       "127.0.0.1", b"sample", submission=trace, timeout=2)
+            self.assertEqual(trace.stage, "ippResponse")
+            self.assertEqual(requests, [b"sample"])
+            self.assertEqual(reply, b"ok")
