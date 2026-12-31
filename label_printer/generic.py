@@ -6,7 +6,7 @@ import struct
 import httpx
 from PIL import Image
 
-from . import ipp
+from . import ipp, snmp, media as stock
 from .common import PrinterError, dots, make_sample, remaining_timeout
 from .media import ROLLS, dimensions, media_name
 
@@ -188,6 +188,25 @@ async def confirm_job(client, target, info, reply, job):
     return False
 
 
+async def detect_media(attrs, ip, use_snmp=False):
+    sizes, source = stock.loaded_sizes(attrs)
+    if not sizes and use_snmp:
+        try:
+            name = await asyncio.to_thread(snmp.read, ip, None, 1, fields=snmp.MEDIA_FIELDS)
+            size = stock.snmp_size(name)
+            if size:
+                return [size], "SNMP"
+        except PrinterError:
+            # Optional lookup only. A timeout does not establish a mismatch.
+            pass
+    return sizes, source
+
+
+def media_info(sizes, source):
+    return dict(loaded_media=stock.describe(sizes), media_source=source,
+                width_only=bool(sizes) and all(y is None for x, y in sizes))
+
+
 async def execute(config, printing, image):
     ip = str(config.ip)
     scheme, host, _, path = ipp.endpoint(config.ipp_uri or ip)
@@ -202,19 +221,16 @@ async def execute(config, printing, image):
             fmt, dpi, kind = choose_format(attrs)
             media = media_name(config.roll, attrs["media-supported"] or attrs["media-ready"])
             custom = config.roll.startswith("roll-")
-            loaded = attrs["media-ready"]
-            loaded_match = media_name(config.roll, loaded) if loaded else None
-            if custom and loaded and not loaded_match:
-                loaded_match = media_name(config.roll.removeprefix("roll-"), loaded)
-            if not media or (loaded and not loaded_match):
-                raise PrinterError("ippMediaMismatch", dict(
-                    selected_media=config.roll, loaded_media=loaded[:4]))
+            sizes, source = await detect_media(attrs, ip, getattr(config, "ipp_snmp", False))
+            detected = media_info(sizes, source)
+            if not media or (sizes and not stock.matches(config.roll, sizes)):
+                raise PrinterError("ippMediaMismatch", dict(selected_media=config.roll, **detected))
             if custom and attrs.get("media-col-supported") and "media-size" not in attrs["media-col-supported"]:
                 raise PrinterError("ippMediaMismatch", dict(
                     selected_media=config.roll, no_media_size=True))
             state = (attrs["printer-state"] or [0])[0]
             status = dict(ipp=True, model=info["model"], state=state, format=fmt,
-                          media=media, media_reported=bool(loaded), dpi=dpi, reasons=attrs["printer-state-reasons"],
+                          media=media, media_reported=bool(sizes), **detected, dpi=dpi, reasons=attrs["printer-state-reasons"],
                           ready=state == 3 and attrs["printer-is-accepting-jobs"] == [True])
             if not printing:
                 return status

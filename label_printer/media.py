@@ -127,3 +127,54 @@ def profiles(names):
         roll = _special(name) or f"{_format(size[0])}x{_format(size[1])}"
         result[roll] = None
     return list(result)
+
+
+def loaded_sizes(attrs):
+    """Report (width, length) in mm. A missing length confirms only the width."""
+    sizes = []
+    for item in attrs.get("media-col-ready", []):
+        dimensions_mm = item.get("media-size", {})
+        x = dimensions_mm.get("x-dimension", 0)
+        y = dimensions_mm.get("y-dimension", 0)
+        if x > 0 and y > 0:
+            sizes.append((x / 100, y / 100))
+            continue
+        name = item.get("media-size-name") or item.get("media-key")
+        size = _fixed_size(name)
+        if size:
+            sizes.append(size)
+        elif x > 0 and y == 0:
+            sizes.append((x / 100, None))
+    flat = [size for name in attrs["media-ready"] if (size := _fixed_size(name))]
+    # A specific flat keyword can complete a width-only collection.
+    if flat and sizes and all(h is None for w, h in sizes):
+        matches = [size for size in flat if (size[0], None) in sizes]
+        if matches:
+            return matches, "media-ready"
+    if sizes:
+        return sizes, "media-col-ready"
+    return (flat, "media-ready") if flat else ([], None)
+
+
+def snmp_size(name):
+    """Accept an explicit metric size or a width, never guess a length."""
+    size = _fixed_size(name)
+    if size:
+        return size
+    match = re.fullmatch(r"(\d{1,3}(?:\.\d{1,2})?)\s*(?:mm\s*)?[xX×]\s*(\d{1,4}(?:\.\d{1,2})?)\s*mm", name, re.I)
+    if match:
+        size = tuple(map(float, match.groups()))
+        return size if _safe(size) else None
+    width = re.fullmatch(r'(\d{1,3}(?:\.\d{1,2})?)\s*mm(?:\s*/\s*[\d.]+")?', name, re.I)
+    if width and 12 <= float(width[1]) <= 216:
+        return float(width[1]), None
+    return None
+
+
+def matches(roll, sizes):
+    w, h = dimensions(roll)
+    return any(w == x and (y is None or h == y) for x, y in sizes)
+
+
+def describe(sizes):
+    return [f"{w:g} × {h:g} mm" if h else f"{w:g} mm" for w, h in sizes]

@@ -113,7 +113,7 @@ output:empty { margin:0 }
 #grantNotice strong { display:block; margin-bottom:3px }
 #grantNotice button { margin-top:10px; font-size:14px; min-height:36px }
 #accessPanel { margin-top:18px }
-#accessPanel input[type=checkbox] { width:auto; min-height:0; margin:0 8px 0 0; accent-color:var(--accent) }
+#ippOptions input[type=checkbox],#accessPanel input[type=checkbox] { width:auto; min-height:0; margin:0 8px 0 0; accent-color:var(--accent) }
 #accessTemplates label { display:flex; align-items:center; gap:4px; font-weight:400; margin:8px 0 }
 #accessGrants { display:grid; gap:8px; margin:12px 0 }
 .grant { padding:10px; background:var(--field); border-radius:10px; overflow-wrap:anywhere }
@@ -220,6 +220,8 @@ html { scroll-padding-bottom:calc(12px + var(--save-height,0px)) }
   <div id="ippOptions" hidden>
     <label>IPP URI<input id="ippUri" maxlength="1024" placeholder="ipp://192.168.1.50:631/ipp/print" autocomplete="off"></label>
     <p class="hint" data-t="ippUriHint"></p>
+    <label><input id="ippSnmp" type="checkbox"><span data-t="ippSnmp"></span></label>
+    <p class="hint" data-t="ippSnmpHint"></p>
     <div id="pinned" hidden><strong data-t="trustedCert"></strong><code id="savedFingerprint"></code></div>
     <p class="hint" data-t="sheetHint"></p>
   </div>
@@ -449,6 +451,8 @@ const strings = {
     "ippUnknown": "No matching print driver in this plugin.",
     "ippFormats": "Formats",
     "ippMedia": "Media",
+    "ippSnmp": "Check media via SNMP if IPP reports no size",
+    "ippSnmpHint": "Optional, unencrypted SNMPv1 (UDP 161, public). Use only on trusted networks.",
     "ippReady": "Loaded media",
     "ippNoStock": "Loaded media not reported. Check the size manually.",
     "ippNoCustom": "The printer does not advertise media-size for custom jobs.",
@@ -660,6 +664,8 @@ const strings = {
     "ippUnknown": "Kein passender Druckertreiber im Plugin.",
     "ippFormats": "Formate",
     "ippMedia": "Medien",
+    "ippSnmp": "Medium über SNMP prüfen, wenn IPP keine Größe meldet",
+    "ippSnmpHint": "Optional, unverschlüsseltes SNMPv1 (UDP 161, public). Nur in vertrauenswürdigen Netzen verwenden.",
     "ippReady": "Eingelegte Medien",
     "ippNoStock": "Eingelegtes Medium nicht gemeldet. Größe manuell prüfen.",
     "ippNoCustom": "Der Drucker meldet keine Unterstützung für media-size bei benutzerdefinierten Formaten.",
@@ -857,14 +863,17 @@ function updateRolls(preferred=null) {
   if (ippRange && !$('rollLength').value) $('rollLength').value = ippRange.min_length;
   updateCustomRoll();
 }
+function loadedMedia(s) {
+  if (!s.loaded_media?.length) return t('ippNoStock');
+  return [t('ippReady'),s.loaded_media.join(', '),s.media_source,s.width_only && t('widthOnly')].filter(Boolean).join(' · ');
+}
 function statusText(s) {
   if (s.selected_media) return [
     t('ippStock')+' · '+sizeLabel(s.selected_media)+' mm',
-    s.no_media_size ? t('ippNoCustom') : s.loaded_media?.length
-      ? t('ippReady')+' · '+s.loaded_media.join(', ') : t('ippNoStock')
+    s.no_media_size ? t('ippNoCustom') : loadedMedia(s)
   ].join(' · ');
   if (s.ipp) return [s.model, {3:t('state3'),4:t('state4'),5:t('ippStopped')}[s.state],
-    s.format, s.dpi+' dpi', s.media, s.media_reported === false && t('ippNoStock'), ...s.reasons.filter(r => r!=='none')].filter(Boolean).join(' · ');
+    s.format, s.dpi+' dpi', s.loaded_media ? loadedMedia(s) : s.media, ...s.reasons.filter(r => r!=='none')].filter(Boolean).join(' · ');
   if (s.flags !== undefined) {
     return [s.model, t('state'+s.state), s.flags && t('errors')+' '+s.flags, s.stock,
             s.media === 'mismatch' && t('media_mismatch'),
@@ -1005,6 +1014,7 @@ const settings = () => ({
   ...(approvedPin ? {certificate_sha256:approvedPin} : {}),
   ...($('printerName').value.trim() ? {printer_name:$('printerName').value.trim()} : {}),
   ...($('model').value === 'ipp' && $('ippUri').value.trim() ? {ipp_uri:$('ippUri').value.trim()} : {}),
+  ...($('model').value === 'ipp' && $('ippSnmp').checked ? {ipp_snmp:true} : {}),
   snmp: $('model').value === '450t' || ($('model').value === 'ql720nw' && $('method').value === 'snmp'),
   raw_only: ($('model').value === 'ql720nw' && $('method').value === 'raw'),
   model: $('model').value, ip: $('ip').value.trim(), port: Number($('port').value), roll: selectedRoll()
@@ -1183,7 +1193,7 @@ async function inspectPrinter(address, ip, entry, pin=null) {
       pin = approvedPin;
     }
     const result = await request(base+'/ipp/inspect','POST',false,null,
-      {address,ip,...(pin ? {certificate_sha256:pin} : {})},signal);
+      {address,ip,...(current.ipp_snmp ? {ipp_snmp:true} : {}),...(pin ? {certificate_sha256:pin} : {})},signal);
     if (signal.aborted) return;
     if (result.trust_required) {
       show('ippInfo','');
@@ -1204,7 +1214,8 @@ async function inspectPrinter(address, ip, entry, pin=null) {
     const state = {3:t('state3'),4:t('state4'),5:t('ippStopped')}[attrs['printer-state'][0]];
     const lines = [result.model, result.uri, state, ...attrs['printer-resolution-supported']];
     for (const [key,label] of [['media-ready','ippReady'],['media-supported','ippMedia'],['document-format-supported','ippFormats']]) {
-      if (attrs[key].length) lines.push(t(label)+' · '+attrs[key].join(', '));
+      if (key === 'media-ready' && result.loaded_media && result.driver === 'ipp') lines.push(loadedMedia(result));
+      else if (attrs[key].length) lines.push(t(label)+' · '+attrs[key].join(', '));
       else if (key === 'media-ready' && result.driver === 'ipp') lines.push(t('ippNoStock'));
     }
     show('ippInfo', [t(result.driver === 'ipp' ? 'ippGenericMatch' : result.driver ? 'ippMatch' : 'ippUnknown'),...lines].filter(Boolean).join('\n'));
@@ -1297,9 +1308,14 @@ $('applyPrinter').onclick = () => {
     ippRange = selectedPrinter.roll_range || null;
     // The inspector orders loaded media first. Do not retain a sheet from a different printer.
     const available = ippProfiles || [];
-    const preferred = samePrinter && (available.includes(current) || current === customRollId && ippRange)
-      ? selectedRoll() : available[0];
+    const keep = samePrinter && (available.includes(current) || current === customRollId && ippRange);
+    const preferred = selectedPrinter.loaded_profile || (keep ? selectedRoll() : available[0]);
     updateRolls(preferred);
+    if (selectedPrinter.loaded_width && ippRange) {
+      $('rollWidth').value = selectedPrinter.loaded_width;
+      // Width alone does not distinguish a die-cut label from continuous stock.
+      updateCustomRoll();
+    }
   } else if (changed) updateRolls();
   $('ippTools').close();
   $(changed || generic ? 'roll' : 'ip').dispatchEvent(new Event('input',{bubbles:true}));
@@ -1344,6 +1360,7 @@ let savedPrinter = null;
 const dirty = () => savedPrinter && JSON.stringify(settings()) !== JSON.stringify(savedPrinter);
 function restorePrinter(config) {
   if (($('ippUri').value || '') !== (config?.ipp_uri || '')) ippProfiles = ippRange = null;
+  $('ippSnmp').checked = !!config?.ipp_snmp;
   $('model').value = config?.model || 'ipp';
   $('ip').value = config?.ip || '';
   $('port').value = config?.port ?? 631;

@@ -50,6 +50,7 @@ class Settings(BaseModel):
     certificate_sha256: Fingerprint | None = None
     ipp_uri: str | None = Field(None, max_length=1024)
     snmp: bool = Field(False, strict=True)
+    ipp_snmp: bool | None = Field(None, strict=True)
     raw_only: bool = Field(False, strict=True)
 
     @field_validator("printer_name")
@@ -66,6 +67,8 @@ class Settings(BaseModel):
             if self.model != "ipp" or port != self.port or (
                     host.replace(".", "").isdigit() and host != str(self.ip)):
                 raise ValueError("Check the IPP address and port.")
+        if self.ipp_snmp and self.model != "ipp":
+            raise ValueError("Optional media lookup requires IPP.")
         if self.model == "450t" and not self.snmp:
             raise ValueError("The DYMO Print Server requires SNMP.")
         if self.snmp and (self.model not in ("ql720nw", "450t") or self.raw_only):
@@ -87,6 +90,7 @@ class Settings(BaseModel):
 
 
 class IppTarget(BaseModel):
+    ipp_snmp: bool = Field(False, strict=True)
     certificate_sha256: Fingerprint | None = None
     address: str = Field(min_length=1, max_length=1024)
     ip: IPv4Address | None = None
@@ -136,9 +140,19 @@ async def inspect_printer(target: IppTarget):
             result["driver"] = "ipp" if ipp.FORMATS.intersection(formats) else None
         names = attrs["media-supported"] or attrs["media-ready"]
         supported = media.profiles(names)
-        loaded = set(media.profiles(attrs["media-ready"]))
-        result["profiles"] = sorted(supported, key=lambda roll: roll not in loaded)
+        sizes, source = await generic.detect_media(
+            attrs, result["ip"], target.ipp_snmp and result["driver"] == "ipp")
+        result.update(generic.media_info(sizes, source))
+        matching = [roll for roll in supported if media.matches(roll, sizes)]
+        result["profiles"] = sorted(supported, key=lambda roll: roll not in matching)
         result["roll_range"] = media.roll_range(names)
+        if len(matching) == 1 and media.dimensions(matching[0]) in sizes:
+            result["loaded_profile"] = matching[0]
+        if len(sizes) == 1 and result["width_only"] and result["roll_range"]:
+            width = sizes[0][0]
+            limits = result["roll_range"]
+            if limits["min_width"] <= width <= limits["max_width"]:
+                result["loaded_width"] = width
         return result
     except (ValueError, OSError, httpx.HTTPError) as exc:
         code, reason = ipp.inspection_error(exc)

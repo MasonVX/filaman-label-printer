@@ -61,6 +61,28 @@ class IppTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await ipp.inspect("label.local", ip)
 
+    def test_media_col_ready_including_multiple_trays(self):
+        def stock(name, x, y):
+            return (ipp.field(0x34, name, b"")
+                    + ipp.field(0x4a, b"", b"media-size")
+                    + ipp.field(0x34, b"", b"")
+                    + ipp.field(0x4a, b"", b"x-dimension")
+                    + ipp.field(0x21, b"", struct.pack(">i", x))
+                    + ipp.field(0x4a, b"", b"y-dimension")
+                    + ipp.field(0x21, b"", struct.pack(">i", y))
+                    + ipp.field(0x37, b"", b"") * 2)
+        self.assertIn(b"media-col-ready", ipp.query("ipp://printer.local/ipp/print"))
+        wire = (bytes.fromhex("010100000000000104")
+                + stock(b"media-col-ready", 2900, 9000) + stock(b"", 6200, 10000)
+                + ipp.field(0x44, b"media-ready", b"") + b"\x03")
+        attrs = ipp.parse(wire)
+        self.assertEqual(attrs["media-col-ready"], [
+            {"media-size": {"x-dimension": 2900, "y-dimension": 9000}},
+            {"media-size": {"x-dimension": 6200, "y-dimension": 10000}}])
+        self.assertEqual(attrs["media-ready"], [])
+        with self.assertRaises(ValueError):
+            ipp.parse(wire[:-16] + b"\x03")
+
     def test_bad_reply(self):
         for data in (b"", response()[:-1], response()[:-12], b"\1\1\4"+response()[3:],
                      response()[:7]+b"\x02"+response()[8:]):

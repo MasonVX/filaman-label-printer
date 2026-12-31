@@ -72,6 +72,40 @@ class GenericPrinter(unittest.TestCase):
         self.assertEqual(err.exception.code, "ippMediaMismatch")
         self.send.assert_not_awaited()
 
+    def test_stock_change_blocks_job_without_snmp_override(self):
+        self.cfg.roll = "38x90"
+        self.cfg.ipp_snmp = True
+        self.attrs.update({"media-ready": [], "media-supported": ["label_38x90mm", "label_29x90mm"],
+                           "media-col-ready": [{"media-size": {"x-dimension": 3800, "y-dimension": 9000}}]})
+        with patch.object(generic.snmp, "read") as read:
+            self.assertEqual(generic.run(self.cfg)["loaded_media"], ["38 × 90 mm"])
+            self.attrs["media-col-ready"] = [{"media-size-name": "label_29x90mm"}]
+            with self.assertRaises(PrinterError) as err:
+                generic.run(self.cfg, True)
+            self.assertEqual(err.exception.code, "ippMediaMismatch")
+            self.assertEqual(err.exception.status["media_source"], "media-col-ready")
+            self.assertEqual(err.exception.status["loaded_media"], ["29 × 90 mm"])
+            read.assert_not_called()
+        self.send.assert_not_awaited()
+
+    def test_optional_snmp_fallback_and_partial_width(self):
+        self.cfg.roll = "roll-62x75"
+        self.attrs.update({"media-ready": [], "media-supported": ["roll_min_12x12.7mm", "roll_max_62x1000mm"]})
+        with patch.object(generic.snmp, "read", return_value='62mm / 2.4"') as read:
+            self.assertFalse(generic.run(self.cfg)["media_reported"])
+            read.assert_not_called()
+            self.cfg.ipp_snmp = True
+            status = generic.run(self.cfg)
+            self.assertEqual(status["media_source"], "SNMP")
+            self.assertTrue(status["width_only"])
+            self.assertTrue(status["ready"])
+            read.return_value = "29mm"
+            with self.assertRaises(PrinterError):
+                generic.run(self.cfg, True)
+            read.side_effect = PrinterError("snmp_unavailable")
+            self.assertFalse(generic.run(self.cfg)["media_reported"])
+        self.send.assert_not_awaited()
+
     def test_urf_resolution_and_color(self):
         self.attrs["document-format-supported"] = ["image/urf"]
         self.attrs["urf-supported"] = ["W8,RS600,CP1"]

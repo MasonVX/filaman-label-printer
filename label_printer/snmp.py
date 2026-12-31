@@ -1,4 +1,4 @@
-"""Read-only SNMPv1 for Brother and DYMO Print Server on device index 1."""
+"""Read-only SNMPv1 for dedicated drivers and optional IPP media lookup."""
 import re
 import secrets
 import socket
@@ -17,6 +17,7 @@ FIELDS = tuple(
         ((43, 10, 2, 1, 4, 1, 1), 65),  # prtMarkerLifeCount
     ]
 )
+MEDIA_FIELDS = FIELDS[3:4]  # prtInputMediaName.1.1 only
 DYMO_FIELDS = FIELDS[1:3]  # Only hrPrinterStatus.1 and hrPrinterDetectedErrorState.1
 COMMUNITY = b"public"
 ZERO = b"\x02\x01\x00"
@@ -88,6 +89,8 @@ def decode(data, request_id, fields=FIELDS):
             raise ValueError
     if bindings.data:
         raise ValueError
+    if fields == MEDIA_FIELDS:
+        return values[0][:128].decode("ascii", "replace").strip(" \x00")
     if fields == DYMO_FIELDS:
         state, flags = values
         # The print server returns an empty OCTET STRING even when idle.
@@ -119,7 +122,8 @@ def read(ip, trace, timeout=4, *, fields=FIELDS):
             sock.send(request(request_id, fields))
             sock.settimeout(remaining_timeout(timeout))
             data = sock.recv(4096)
-        trace.received += len(data)
+        if trace is not None:
+            trace.received += len(data)
         return decode(data, request_id, fields)
     except ValueError as exc:
         raise PrinterError("snmp_invalid") from exc

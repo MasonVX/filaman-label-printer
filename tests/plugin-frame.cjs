@@ -62,6 +62,7 @@ const assert = require('node:assert/strict');
         if (address === 'ql810.local') return route.fulfill({json:{
           ip:'192.168.10.18',uri:'ipp://ql810.local:631/ipp/print',driver:'ipp',
           profiles:['29x90','38x90','12x12.7','62x100'],roll_range:null,model:'QL-810W',
+          loaded_profile:'38x90',loaded_media:['38 × 90 mm'],media_source:'media-col-ready',
           attributes:{'printer-state':[3],'printer-resolution-supported':['300 × 300 dpi'],
             'media-ready':[],'media-supported':[],'document-format-supported':['image/urf']}}});
         if (address === 'continuous.local') return route.fulfill({json:{
@@ -341,10 +342,13 @@ const assert = require('node:assert/strict');
     await el('ippAddress').fill('ql810.local');
     await el('inspect').click();
     await el('ippInfo').getByText(/image\/urf/).waitFor();
-    assert.match(await el('ippInfo').textContent(),/Eingelegtes Medium nicht gemeldet/);
+    assert.match(await el('ippInfo').textContent(),/38 × 90 mm · media-col-ready/);
     await el('applyPrinter').click();
     assert.deepEqual(await el('roll').locator('option').allTextContents(),
       ['29x90 · 29 × 90 mm','38 × 90 mm','12 × 12.7 mm','62x100 · 62 × 100 mm']);
+    assert.equal(await el('roll').inputValue(),'38x90');
+    assert(!(await el('ippSnmp').isChecked()));
+    await el('ippSnmp').check();
     await el('roll').selectOption('12x12.7');
     assert(await el('saveBar').isVisible());
     await el('openDiscovery').click();
@@ -360,6 +364,7 @@ const assert = require('node:assert/strict');
     const dynamicSave = page.waitForRequest(r => r.url().endsWith('/config') && r.method() === 'PUT');
     await el('save').click();
     assert.equal((await dynamicSave).postDataJSON().roll,'roll-62x80.25');
+    assert.equal((await dynamicSave).postDataJSON().ipp_snmp,true);
     await el('openQuick').click();
     await el('quickStock').getByText(/62 × 80[.]25 mm/).waitFor();
     await el('openSettings').click();
@@ -368,6 +373,7 @@ const assert = require('node:assert/strict');
     await el('rollLength').waitFor({state:'visible'});
     assert.equal(await el('roll').inputValue(),'custom-size');
     assert.equal(await el('rollLength').inputValue(),'80.25');
+    assert(await el('ippSnmp').isChecked());
     assert.equal(await el('rollWidth').inputValue(),'62');
     assert(await el('saveBar').isHidden());
     await page.route('**/label-printer/config', route => route.fulfill({body:'null',contentType:'application/json'}));

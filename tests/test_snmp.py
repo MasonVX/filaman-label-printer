@@ -34,6 +34,17 @@ class SnmpTests(unittest.TestCase):
         self.enterContext(patch.object(snmp.secrets, 'randbelow', return_value=0))
         self.enterContext(patch.object(snmp.time, 'sleep'))
 
+    def test_media_name_only(self):
+        field = snmp.tlv
+        oid = bytes([43, 6, 1, 2, 1, 43, 8, 2, 1, 12, 1, 1])
+        binding = field(48, field(6, oid) + field(4, b"29 x 90 mm"))
+        pdu = field(2, self.rid) + snmp.ZERO * 2 + field(48, binding)
+        self.udp.recv.return_value = field(48, snmp.ZERO + field(4, b"public") + field(162, pdu))
+        self.assertEqual(snmp.read(self.cfg.ip, None, 1, fields=snmp.MEDIA_FIELDS), "29 x 90 mm")
+        request = self.udp.send.call_args.args[0]
+        self.assertIn(oid, request)
+        self.assertEqual(request.count(bytes([43, 6, 1, 2, 1])), 1)
+
     def test_device_observations(self):
         self.udp.recv.return_value = response(self.rid)
         result = brother.run(self.cfg)

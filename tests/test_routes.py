@@ -400,6 +400,19 @@ class Routes(unittest.TestCase):
         self.assertEqual(result.json()["profiles"], sizes)
         self.assertEqual(result.json()["roll_range"]["max_length"], 1000)
 
+    def test_loaded_stock_preselection_and_fallback_configuration(self):
+        attrs = {"media-ready": [], "media-supported": ["label_29x90mm", "label_38x90mm"],
+                 "media-col-ready": [{"media-size": {"x-dimension": 3800, "y-dimension": 9000}}]}
+        result = dict(driver="ipp", attributes=attrs, ip=self.cfg["ip"])
+        with patch.object(self.api.ipp, "inspect", return_value=result):
+            data = self.client.post("ipp/inspect", json={"address":self.cfg["ip"]}).json()
+        self.assertEqual(data["loaded_profile"], "38x90")
+        self.assertEqual(data["profiles"], ["38x90", "29x90"])
+        cfg = self.cfg | dict(model="ipp", port=631, roll="38x90", ipp_snmp=True)
+        self.assertEqual(self.client.put("config", json=cfg).json(), cfg)
+        self.assertEqual(self.client.get("config").json(), cfg)
+        self.assertEqual(self.client.put("config", json=self.cfg | dict(ipp_snmp=True)).status_code, 422)
+
     def test_ipp_settings(self):
         cfg = dict(self.cfg, model="ipp", roll="A4", port=631, ipp_uri="ipp://label.local:631/ipp/print")
         self.assertEqual(self.client.put("config", json=cfg).json(), cfg)

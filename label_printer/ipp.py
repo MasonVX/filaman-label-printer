@@ -17,7 +17,7 @@ NETWORKS = tuple(map(IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/1
 SERVICES = ["_ipp._tcp.local.", "_ipps._tcp.local."]
 FORMATS = {"image/pwg-raster", "application/pdf", "image/urf"}
 ATTRIBUTES = ("printer-make-and-model", "printer-state", "document-format-supported",
-              "media-ready", "media-supported", "printer-resolution-supported",
+              "media-col-ready", "media-ready", "media-supported", "printer-resolution-supported",
               "printer-is-accepting-jobs", "operations-supported", "pwg-raster-document-type-supported",
               "pwg-raster-document-resolution-supported", "printer-state-reasons", "urf-supported", "media-col-supported")
 
@@ -93,7 +93,7 @@ def query(uri):
 
 
 def parse(data, job=False):
-    """Read flat printer or job attributes, ignoring unsupported value types."""
+    """Read printer or job attributes, including nested loaded media sizes."""
     if len(data) < 9 or data[0] not in (1, 2) or data[2] or data[4:8] != b"\0\0\0\1":
         raise ValueError
     pos = 8
@@ -105,6 +105,35 @@ def parse(data, job=False):
         if pos > len(data):
             raise ValueError
         return data[pos-size:pos]
+
+    def collection(depth=0):
+        """Read a bounded IPP collection, retaining only media-related members."""
+        nonlocal pos
+        if depth > 8:
+            raise ValueError
+        item = {}
+        member = ""
+        while pos < len(data):
+            tag = data[pos]
+            pos += 1
+            if tag < 16 or read():
+                raise ValueError
+            value = read()
+            if tag == 0x37:  # endCollection
+                if value:
+                    raise ValueError
+                return item
+            if tag == 0x4a:  # memberAttrName
+                member = value.decode("ascii")
+            elif tag == 0x34:
+                nested = collection(depth + 1)
+                if member == "media-size":
+                    item[member] = nested
+            elif member in ("x-dimension", "y-dimension") and tag == 0x21 and len(value) == 4:
+                item[member] = int.from_bytes(value, "big", signed=True)
+            elif member in ("media-size-name", "media-key", "media-type") and tag in (0x42, 0x44):
+                item[member] = value.decode(errors="replace").strip(" \x00")
+        raise ValueError
 
     attrs = {"job-id": [], "job-state": [], "job-state-reasons": []} if job else {key: [] for key in ATTRIBUTES}
     group, name = None, ""
@@ -120,7 +149,12 @@ def parse(data, job=False):
             continue
         name = read().decode("ascii") or name
         raw = read()
-        if group != (2 if job else 4) or name not in attrs:
+        if tag == 0x34:
+            item = collection()
+            if not job and group == 4 and name == "media-col-ready" and item:
+                attrs[name].append(item)
+            continue
+        if group != (2 if job else 4) or name not in attrs or name == "media-col-ready":
             continue
         if tag == 0x21 and name == "job-id" and len(raw) == 4:
             attrs[name].append(int.from_bytes(raw, "big"))
