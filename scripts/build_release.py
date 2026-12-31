@@ -24,8 +24,12 @@ def validate(tag: str | None) -> str:
             raise SystemExit(f"Expected {field}={expected} in plugin.json")
     version = manifest["version"]
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) or project["version"] != version:
-        raise SystemExit("Expected matching X.Y.Z versions in plugin.json and pyproject.toml")
+    number = r"(?:0|[1-9][0-9]*)"
+    pattern = rf"{number}\.{number}\.{number}(?:-dev[1-9][0-9]*)?"
+    if not re.fullmatch(pattern, version) or project["version"] != version:
+        raise SystemExit("Expected matching X.Y.Z or X.Y.Z-devN versions in plugin.json and pyproject.toml")
+    if tag is not None and "-" in version:
+        raise SystemExit("Development builds are local only. Use a stable version for a release tag.")
     if tag is not None and tag != f"label-printer-v{version}":
         raise SystemExit(f"Expected tag label-printer-v{version}, got {tag}")
     return version

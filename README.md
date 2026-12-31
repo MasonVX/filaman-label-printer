@@ -80,7 +80,7 @@ Load a new preview or reopen Quick print after changing media. The plugin checks
 
 **Optional SNMP lookup.** If IPP reports no size, enable **Check media via SNMP if IPP reports no size** in generic IPP settings and inspect the printer again. The plugin reads only `prtInputMediaName.1.1` using SNMPv1 (community `public`, UDP 161) from the printer address. This is separate from IPPS and unencrypted. Use only on trusted networks. Missing or unrecognized data leaves media selection manual. The printer must expose a metric size for this lookup to help. Printing still uses IPP.
 
-**Fixed labels.** The inspector reads dimensions from advertised IPP media keywords and sends the matching original keyword. If loaded media is unavailable, check the physical stock manually. A user confirmed physical printing on a Brother QL-810W with the 1.1.3 test build, including detection of 29 × 90 mm stock and rejection of a mismatched size. Automatic selection in 1.1.4 has been tested with simulated printer responses.
+**Fixed labels.** The inspector reads dimensions from advertised IPP media keywords and sends the matching original keyword. If loaded media is unavailable, check the physical stock manually. A user confirmed physical printing on a Brother QL-810W with an internal test build, including detection of 29 × 90 mm stock and rejection of a mismatched size. Automatic selection has been tested with simulated printer responses.
 
 **Continuous media.** When the printer advertises minimum and maximum sizes, choose the custom size option and enter width across the roll and feed length in millimetres. Use up to two decimal places. The driver validates the dimensions again before sending a `media-col` collection. Device-specific roll widths, sensors and cutting options may restrict what works within the reported range. The plugin limits dimensions to 12–216 mm wide, 12–1000 mm long and 70,000 mm² total. Start with one sample.
 
@@ -229,10 +229,12 @@ Run `node tests/theme-frame.cjs` to check the embedded themes, live color overri
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-1.1.7.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-1.1.0.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v1.1.7`. The release job publishes the tested ZIP and checksum.
+Use Semantic Versioning. Choose the next patch for fixes, minor for compatible features, or major for breaking changes. Keep internal test builds on that target version with increasing suffixes such as `1.1.1-dev1` and `1.1.1-dev2`. Set the same version in both manifests and build locally without a tag. Remove the suffix for the stable release. Never advance the patch number just to share another test ZIP.
+
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v1.1.0`. The release job publishes the tested ZIP and checksum.
 
 ## References
 
