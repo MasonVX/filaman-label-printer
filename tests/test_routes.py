@@ -467,6 +467,16 @@ class Routes(unittest.TestCase):
         self.assertEqual(self.client.get("capabilities").json()["printer_name"], "DYMO LabelWriter 550 Turbo")
         self.assertEqual(self.client.put("config", json=named | dict(printer_name="x"*81)).status_code, 422)
 
+    def test_saved_ipp_name_for_devices(self):
+        self.setup_client()
+        self.client.headers["scopes"] = "admin:plugins_manage spools:read"
+        cfg = dict(self.cfg, model="ipp", roll="auto", port=631, ipp_name="Etiketten Nord")
+        for custom, expected in [("Werkstatt", "Werkstatt"), ("", "Etiketten Nord")]:
+            saved = self.client.put("config", json=dict(cfg, printer_name=custom))
+            self.assertEqual(saved.status_code, 200)
+            self.assertEqual(self.client.get("capabilities").json()["printer_name"], expected)
+        self.assertEqual(self.client.put("config", json=dict(self.cfg, ipp_name="Test")).status_code, 422)
+
     def test_ipp_inspection_diagnostics(self):
         import httpx
         import ssl

@@ -48,13 +48,14 @@ class Settings(BaseModel):
     roll: Literal["auto"] | Roll
     auto_length: float | None = Field(None, strict=True, ge=12, le=1000, multiple_of=0.01)
     printer_name: str | None = Field(None, max_length=80)
+    ipp_name: str | None = Field(None, max_length=80)
     certificate_sha256: Fingerprint | None = None
     ipp_uri: str | None = Field(None, max_length=1024)
     snmp: bool = Field(False, strict=True)
     ipp_snmp: bool | None = Field(None, strict=True)
     raw_only: bool = Field(False, strict=True)
 
-    @field_validator("printer_name")
+    @field_validator("printer_name", "ipp_name")
     @classmethod
     def clean_name(cls, value):
         return " ".join((value or "").split()) or None
@@ -68,6 +69,8 @@ class Settings(BaseModel):
             if self.model != "ipp" or port != self.port or (
                     host.replace(".", "").isdigit() and host != str(self.ip)):
                 raise ValueError("Check the IPP address and port.")
+        if self.ipp_name and self.model != "ipp":
+            raise ValueError("A detected name requires IPP.")
         if self.ipp_snmp and self.model != "ipp":
             raise ValueError("Optional media lookup requires IPP.")
         if self.model == "450t" and not self.snmp:
@@ -333,7 +336,7 @@ async def capabilities(db: DBSession, response: Response, principal=Depends(clie
     settings = config()
     names = {"450t": "DYMO LabelWriter 450 Turbo", "550t": "DYMO LabelWriter 550 Turbo", "ql720nw": "Brother QL-720NW", "ipp": "IPP"}
     return dict(api_version=1, configured=settings is not None,
-                printer_name=(settings.printer_name or names[settings.model]) if settings else None,
+                printer_name=(settings.printer_name or settings.ipp_name or names[settings.model]) if settings else None,
                 templates=access.options(available),
                 default_template_id=grant["default"] if grant["default"] in available else None)
 

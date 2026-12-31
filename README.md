@@ -32,7 +32,7 @@ Check the physical roll, orientation, margins and QR readability with one sample
 
 Download the new release ZIP and use the plugin manager to install the updated version. Keep the existing plugin state on persistent storage. After upgrading, review the saved printer and roll settings, client grants and spool preview, then print one sample. If moving the installation, preserve both the settings file and the client-access database described below.
 
-In **Settings**, enter an optional printer name (up to 80 characters). Quick print, the print confirmation and client capabilities use this name. Leave it empty to use the driver name.
+In **Settings**, enter an optional printer name (up to 80 characters). Quick print, the print confirmation and client capabilities use this name. Leave it empty to use the IPP printer name, then the reported model, then the driver name. The detected name appears as a placeholder. Apply a discovered printer or check its status and save to make the name available to device clients without a live lookup.
 
 When no client grants exist, a notice below the page title links to **Client printing access**. Direct printing in the plugin remains available to authorized administrators.
 
@@ -229,10 +229,10 @@ Run `node tests/theme-frame.cjs` to check the embedded themes, live color overri
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-1.1.4.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-1.1.5.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v1.1.4`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v1.1.5`. The release job publishes the tested ZIP and checksum.
 
 ## References
 

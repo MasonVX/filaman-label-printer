@@ -34,7 +34,7 @@ const assert = require('node:assert/strict');
       if (path === '/api/v1/me') return route.fulfill({json:{language:'de'}});
       if (auto && path.endsWith('/config')) return route.fulfill({json:{
         model:'ipp',ip:'192.168.10.8',port:631,roll:'auto'}});
-      if (auto && path.endsWith('/test/status')) return route.fulfill({json:{resolved_roll:'29x90'}});
+      if (auto && path.endsWith('/test/status')) return route.fulfill({json:{resolved_roll:'29x90',ipp_name:'Etiketten Nord',model:'QL-810W'}});
       if (path === '/api/v1/label-printer/config') return route.fulfill({json:{
         printer_name:'Werkstatt',model:'ql720nw',ip:'192.168.10.8',port:9100,roll:'DK-22205',snmp:true,raw_only:false}});
       if (path === '/api/v1/labels/presets') return route.fulfill({json:[
@@ -233,6 +233,7 @@ const assert = require('node:assert/strict');
       await page.setViewportSize({width,height:800});
       assert(await el('quick').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     }
+    assert.equal(await el('quickPrinter').textContent(),'Etiketten Nord');
     assert.match(await el('quickStock').textContent(), /29 × 90 mm/);
     await checks.first().check();
     await Promise.all([

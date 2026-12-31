@@ -862,6 +862,10 @@ let resolvedRoll = null;
 const automatic = () => selectedRoll() === 'auto';
 const previewRoll = () => automatic() ? resolvedRoll : selectedRoll();
 function showDetected(status) {
+  if (status?.ipp_name) {
+    liveIppName = status.ipp_name;
+    $('printerName').placeholder = liveIppName;
+  }
   const roll = status?.resolved_roll || null;
   if (roll !== resolvedRoll) clearPreview();
   resolvedRoll = roll;
@@ -1064,7 +1068,18 @@ function setCertificate(pin) {
   $('pinned').hidden = !approvedPin;
   $('savedFingerprint').textContent = approvedPin ? digestText(approvedPin) : '';
 }
+let ippName = '', liveIppName = '';
+function rememberName(name) {
+  ippName = name || '';
+  liveIppName = ippName;
+  $('printerName').placeholder = liveIppName;
+}
+function displayName(cfg, live) {
+  return cfg.printer_name || live?.ipp_name || live?.model || cfg.ipp_name ||
+    [...$('model').options].find(o => o.value === cfg.model).textContent;
+}
 const settings = () => ({
+  ...($('model').value === 'ipp' && ippName ? {ipp_name:ippName} : {}),
   ...(automatic() && $('autoLength').value ? {auto_length:Number($('autoLength').value)} : {}),
   ...(approvedPin ? {certificate_sha256:approvedPin} : {}),
   ...($('printerName').value.trim() ? {printer_name:$('printerName').value.trim()} : {}),
@@ -1271,13 +1286,14 @@ async function inspectPrinter(address, ip, entry, pin=null) {
       return;
     }
     result.certificate_sha256 = pin;
+    result.ipp_name ||= [...(result.model || entry?.name || '').trim()].slice(0,80).join('');
     if (entry) {
       entry.driver = result.driver;
-      addPrinter({...result,name:result.model});
+      addPrinter({...result,name:result.ipp_name});
     }
     const attrs = result.attributes;
     const state = {3:t('state3'),4:t('state4'),5:t('ippStopped')}[attrs['printer-state'][0]];
-    const lines = [result.model, result.uri, state, ...attrs['printer-resolution-supported']];
+    const lines = [result.ipp_name, result.model !== result.ipp_name && result.model, result.uri, state, ...attrs['printer-resolution-supported']];
     for (const [key,label] of [['media-ready','ippReady'],['media-supported','ippMedia'],['document-format-supported','ippFormats']]) {
       if (key === 'media-ready' && result.loaded_media && result.driver === 'ipp') lines.push(loadedMedia(result));
       else if (attrs[key].length) lines.push(t(label)+' · '+attrs[key].join(', '));
@@ -1362,6 +1378,7 @@ $('applyPrinter').onclick = () => {
   $('model').value = selectedPrinter.driver;
   $('ip').value = selectedPrinter.ip;
   const generic = selectedPrinter.driver === 'ipp';
+  rememberName(generic && selectedPrinter.ipp_name);
   $('ippUri').value = generic ? selectedPrinter.uri : '';
   setCertificate(generic && selectedPrinter.certificate_sha256);
   $('port').value = generic ? (new URL(selectedPrinter.uri).port || 631) : 9100;
@@ -1388,7 +1405,10 @@ $('setup').oninput = event => {
   diagnostics('result');
   show('result','');
   show('connection','');
-  if (['ip','port','ippUri','model'].includes(event.target.id)) setCertificate(null);
+  if (['ip','port','ippUri','model'].includes(event.target.id)) {
+    setCertificate(null);
+    rememberName('');
+  }
   if (event.target === $('model')) {
     $('port').value = $('model').value === 'ipp' ? 631 : 9100;
     $('ippUri').value = '';
@@ -1436,6 +1456,7 @@ function restorePrinter(config) {
   $('autoLength').value = config?.auto_length ?? '';
   $('autoOptions').open = !!config?.auto_length;
   updateRolls(config?.roll || null);
+  rememberName(config?.ipp_name);
   $('printerName').value = config?.printer_name || '';
   $('ippUri').value = config?.ipp_uri || '';
   setCertificate(config?.certificate_sha256);
@@ -1462,7 +1483,10 @@ async function savePrinter() {
   freeze(true);
   show('saveError',t('busy'));
   try {
-    const saved = await request(base+'/config','PUT');
+    const body = settings();
+    if (body.model === 'ipp' && liveIppName) body.ipp_name = liveIppName;
+    const saved = await request(base+'/config','PUT',false,null,body);
+    rememberName(saved.ipp_name);
     $('printerName').value = saved.printer_name || '';
     savedPrinter = settings();
     updateSaveBar();
@@ -1523,6 +1547,11 @@ window.addEventListener('pageshow', () => guardNavigation(!!dirty()));
 $('status').onclick = () => validPrinter() && perform('connection', async () => {
   closeConfirmation();
   const s = await request(base + '/test/status', 'POST');
+  if (s.ipp_name) {
+    rememberName(s.ipp_name);
+    updateSaveBar();
+    if (previewKey) previewKey = key();
+  }
   if (automatic()) showDetected(s);
   diagnostics('connection', s.diagnostics);
   if (s.tcp_only) return show('connection', t('tcpOnly'));
@@ -1549,7 +1578,7 @@ $('print').onclick = () => {
   $('question').textContent = t(cfg.raw_only ? 'rawConfirm' : cfg.snmp ? 'snmpConfirm' : 'send');
   $('destination').textContent = [
     title+' · '+(previewRoll() || ''),
-    (cfg.printer_name || $('model').selectedOptions[0].textContent)+' · '+cfg.ip+':'+cfg.port,
+    displayName(cfg, {ipp_name:liveIppName})+' · '+cfg.ip+':'+cfg.port,
     cfg.model === 'ql720nw' ? $('method').selectedOptions[0].textContent : ''
   ].filter(Boolean).join('\n');
   $('actions').hidden = true;
@@ -1887,9 +1916,10 @@ async function openQuick() {
     if (version !== queryVersion) return;
     if (!config) return message(t('quickSetup'), true);
     cfg = config;
-    $('quickPrinter').textContent = cfg.printer_name || [...$('model').options].find(o => o.value === cfg.model).textContent;
+    $('quickPrinter').textContent = displayName(cfg);
     const status = cfg.roll === 'auto' ? await request(base+'/test/status','POST',false,null,cfg) : null;
     if (version !== queryVersion) return;
+    $('quickPrinter').textContent = displayName(cfg, status);
     quickRoll = status ? status.resolved_roll : cfg.roll;
     if (!quickRoll) return message(t('ippAutoMissing'), true);
     const size = cfg.model === 'ipp' ? sizeLabel(quickRoll) : profiles[cfg.model]?.[quickRoll];

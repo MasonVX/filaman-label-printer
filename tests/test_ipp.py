@@ -36,11 +36,22 @@ class IppTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(httpx, "AsyncClient", return_value=client):
             result = await ipp.inspect("ipps://label.local:8631/printers/QL", "192.168.1.4")
         self.assertEqual(result["driver"], "ql720nw")
+        self.assertEqual(result["ipp_name"], "Brother QL-720NW")
         attrs = result["attributes"]
         self.assertEqual(attrs["printer-state"], [3])
         self.assertEqual(attrs["printer-resolution-supported"], ["300 × 300 dpi"])
         self.assertEqual(attrs["document-format-supported"], ["application/pdf", "image/pwg-raster"])
         self.assertEqual(attrs["media-ready"], ["roll_62x100mm"])
+
+    async def test_queue_name_is_display_only(self):
+        packet = response(b"Brother QL-810W")[:-1] + ipp.field(
+            0x42, b"printer-name", b"  Brother QL-720NW\n North\x00") + b"\x03"
+        with patch.object(ipp, "exchange", return_value=packet) as exchange:
+            result = await ipp.read_printer(None, "ipp", "label.local", 631, "/ipp/print", "10.0.0.1")
+        self.assertIn(b"printer-name", exchange.await_args.args[-1])
+        self.assertEqual(result["ipp_name"], "Brother QL-720NW North")
+        self.assertEqual(result["driver"], "ipp")
+        self.assertEqual(result["model"], "Brother QL-810W")
 
     async def test_manual_lookup(self):
         for model, driver in [(b"DYMO LabelWriter 550 Turbo", "550t"), (b"Brother QL-820NWB", "ipp")]:

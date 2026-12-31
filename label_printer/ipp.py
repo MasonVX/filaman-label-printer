@@ -16,7 +16,7 @@ from zeroconf.asyncio import AsyncServiceBrowser, AsyncZeroconf
 NETWORKS = tuple(map(IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 SERVICES = ["_ipp._tcp.local.", "_ipps._tcp.local."]
 FORMATS = {"image/pwg-raster", "application/pdf", "image/urf"}
-ATTRIBUTES = ("printer-make-and-model", "printer-state", "document-format-supported",
+ATTRIBUTES = ("printer-make-and-model", "printer-name", "printer-state", "document-format-supported",
               "media-col-ready", "media-ready", "media-supported", "printer-resolution-supported",
               "printer-is-accepting-jobs", "operations-supported", "pwg-raster-document-type-supported",
               "pwg-raster-document-resolution-supported", "printer-state-reasons", "urf-supported", "media-col-supported")
@@ -293,7 +293,10 @@ async def read_printer(client, scheme, host, port, path, ip):
         driver = "550t"
     elif FORMATS.intersection(attrs["document-format-supported"]):
         driver = "ipp"
-    return dict(ip=ip, uri=uri, model=model, driver=driver, attributes=attrs)
+    # A queue name is for display only. Match dedicated drivers by model.
+    name = " ".join((attrs["printer-name"] or [""])[0].replace("\x00", " ").split())
+    display = (name or " ".join(model.replace("\x00", " ").split()))[:80].strip()
+    return dict(ip=ip, uri=uri, model=model, ipp_name=display, driver=driver, attributes=attrs)
 
 
 async def exchange(client, scheme, host, port, path, ip, payload, *, submission=None, timeout=None):
@@ -353,7 +356,7 @@ async def find_printers(start, end):
             return None
         if result.get("trust_required"):
             return result
-        return dict(ip=ip, uri=result["uri"], name=result["model"], driver=result["driver"])
+        return dict(ip=ip, uri=result["uri"], name=result.get("ipp_name") or result["model"], driver=result["driver"])
 
     async with httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(1.5, connect=0.8)) as client:
         results = await asyncio.gather(*(check(str(IPv4Address(i))) for i in range(start, end)))

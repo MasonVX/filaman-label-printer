@@ -270,7 +270,8 @@ async def execute(config, printing, image):
                 raise PrinterError("ippMediaMismatch", dict(
                     selected_media=roll, no_media_size=True))
             state = (attrs["printer-state"] or [0])[0]
-            status = dict(ipp=True, model=info["model"], state=state, format=fmt,
+            status = dict(ipp=True, model=info["model"], ipp_name=info.get("ipp_name"),
+                          state=state, format=fmt,
                           resolved_roll=roll, media=media, media_reported=bool(sizes), **detected, dpi=dpi, reasons=attrs["printer-state-reasons"],
                           ready=state == 3 and attrs["printer-is-accepting-jobs"] == [True])
             if not printing:

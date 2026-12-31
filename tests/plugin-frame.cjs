@@ -71,7 +71,7 @@ const assert = require('node:assert/strict');
           attributes:{'printer-state':[3],'printer-resolution-supported':['300 × 300 dpi'],
             'media-ready':[],'media-supported':[],'document-format-supported':['image/urf']}}});
         if (address === 'laser.local') return route.fulfill({json:{
-          ip:'192.168.10.17',uri:'ipp://laser.local:631/ipp/print',driver:'ipp',profiles:['Letter'],
+          ip:'192.168.10.17',uri:'ipp://laser.local:631/ipp/print',driver:'ipp',profiles:['Letter'],ipp_name:'Laser Nord',
           model:'Brother HL-L2350DW',attributes:{'printer-state':[3],
           'printer-resolution-supported':['300 × 300 dpi'],'media-ready':['na_letter_8.5x11in'],
           'media-supported':[],'document-format-supported':['image/pwg-raster']}}});
@@ -113,7 +113,7 @@ const assert = require('node:assert/strict');
       if (path.endsWith('/print')) {
         jobs.push([path, req.postDataJSON().snmp, req.headers()['x-preview-id']]);
         if (req.postDataJSON().model === 'ipp') {
-          assert.deepEqual(req.postDataJSON(), {printer_name:'Büro',ip:'192.168.10.17',model:'ipp',port:631,roll:'auto',preview_roll:'Letter',
+          assert.deepEqual(req.postDataJSON(), {printer_name:'Büro',ipp_name:'Laser Nord',ip:'192.168.10.17',model:'ipp',port:631,roll:'auto',preview_roll:'Letter',
             ipp_uri:'ipp://laser.local:631/ipp/print',snmp:false,raw_only:false});
           return route.fulfill({json:{job:117,confirmed:true}});
         }
@@ -290,6 +290,12 @@ const assert = require('node:assert/strict');
     assert.equal(await el('roll').inputValue(),'auto');
     assert.equal(await el('port').inputValue(),'631');
     assert(await el('brotherOptions').isHidden());
+    assert.equal(await el('printerName').inputValue(), '');
+    assert.equal(await el('printerName').getAttribute('placeholder'), 'Laser Nord');
+    await el('sample').click();
+    await el('print').click();
+    await el('destination').getByText(/Laser Nord/).waitFor();
+    await el('cancelPrint').click();
     await el('printerName').fill(' Büro ');
     await el('sample').click();
     await el('print').click();
@@ -314,7 +320,9 @@ const assert = require('node:assert/strict');
     const saved = page.waitForRequest(r => r.url().endsWith('/config') && r.method()==='PUT');
     await el('save').click();
     assert.equal((await saved).postDataJSON().certificate_sha256,'ab'.repeat(32));
+    assert.equal((await saved).postDataJSON().ipp_name,'ET-4950');
     await el('ip').fill('192.168.10.20');
+    assert.equal(await el('printerName').getAttribute('placeholder'),'');
     assert(await el('pinned').isHidden());
     await el('discard').click();
     await el('pinned').waitFor();
