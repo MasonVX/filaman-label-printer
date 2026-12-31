@@ -9,6 +9,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 ERRORS = {
     "ippCertChanged": "Printer certificate changed. Printing blocked. Verify the new fingerprint in Find printers.",
+    "ippAutoMissing": "Cannot identify a single supported size. Select the media manually.",
+    "ippAutoLength": "Only the width is known. Enter a supported length for continuous media or select a fixed size manually.",
     "ippMediaMismatch": "The selected size is not reported as supported or loaded.",
     "ippFormat": "No compatible IPP print format or resolution.",
     "ippRejected": "The printer rejected the IPP job.",

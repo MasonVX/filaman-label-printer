@@ -370,6 +370,41 @@ class Routes(unittest.TestCase):
             self.assertEqual(search().status_code, 403)
             self.assertEqual(find.await_count, 2)
 
+    def test_auto_config_and_preview_boundaries(self):
+        cfg = dict(self.cfg, model="ipp", port=631, roll="auto", auto_length=80.25)
+        self.assertEqual(self.client.put("config", json=cfg).status_code, 200)
+        self.assertEqual(self.client.get("config").json(), cfg)
+        for override in (dict(model="550t"), dict(roll="29x90"), dict(auto_length=12.001),
+                         dict(auto_length=1001), dict(preview_roll="29x90")):
+            self.assertEqual(self.client.put("config", json=cfg | override).status_code, 422)
+        self.assertEqual(self.client.get("preview/auto").status_code, 422)
+        self.assertEqual(self.client.post("test/print", json=cfg).status_code, 409)
+        with patch.object(self.api.generic, "run", return_value={"confirmed": True}) as run:
+            self.assertEqual(self.client.post("test/print", json=cfg | dict(preview_roll="29x90")).status_code, 200)
+            self.assertEqual(run.call_args.args[0].preview_roll, "29x90")
+
+    def test_auto_device_resolves_before_render_and_rechecks(self):
+        self.setup_client(False)
+        self.api.save(self.api.Settings(**dict(self.cfg, model="ipp", port=631, roll="auto")))
+        with patch.object(self.api.generic, "run", side_effect=[
+                dict(ready=True, resolved_roll="29x90"), dict(confirmed=True)]) as run:
+            self.assertEqual(self.submit().json()["outcome"], "confirmed")
+            self.assertEqual(run.call_count, 2)
+            cfg, printing = run.call_args.args
+            self.assertTrue(printing)
+            self.assertEqual((cfg.roll, cfg.preview_roll), ("auto", "29x90"))
+            self.assertEqual(run.call_args.kwargs["image"].size, self.api.generic.image_size("29x90"))
+            self.assertEqual(self.api.config().roll, "auto")
+
+    def test_auto_device_no_media_stops_before_render(self):
+        self.setup_client(False)
+        self.api.save(self.api.Settings(**dict(self.cfg, model="ipp", port=631, roll="auto")))
+        with patch.object(self.api.generic, "run", side_effect=self.api.PrinterError("ippAutoMissing")) as run:
+            result = self.submit().json()
+            self.assertEqual((result["outcome"], result["reason_code"]), ("not_sent", "roll_mismatch"))
+            self.renderer.assert_not_called()
+            run.assert_called_once()
+
     def test_dynamic_media_and_preview(self):
         cfg = dict(self.cfg, model="ipp", port=631)
         for roll in ("38x90", "12x12", "roll-62x80.25"):

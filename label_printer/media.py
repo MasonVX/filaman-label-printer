@@ -178,3 +178,18 @@ def matches(roll, sizes):
 
 def describe(sizes):
     return [f"{w:g} × {h:g} mm" if h else f"{w:g} mm" for w, h in sizes]
+
+
+def automatic_profile(names, sizes, length=None):
+    """Resolve one loaded size, never a default or a merely supported size."""
+    distinct = set(sizes)
+    if len(distinct) != 1:
+        return None
+    width, height = distinct.pop()
+    if height is not None:
+        matches = [p for p in profiles(names) if dimensions(p) == (width, height)]
+        return matches[0] if len(matches) == 1 else None
+    if length is None or not _safe((width, length)):
+        return None
+    profile = f"roll-{_format(width)}x{_format(length)}"
+    return profile if media_name(profile, names) else None

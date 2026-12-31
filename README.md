@@ -65,18 +65,22 @@ For this endpoint the exact certificate fingerprint replaces the usual CA and ho
 ## Generic IPP printing
 
 1. Select the printer in **Find printers** and click **Apply**. Alternatively choose **Generic (IPP/IPPS)**, enter a private IPv4 address and set the port (usually 631). The optional URI defaults to `ipp://<address>:<port>/ipp/print`. For IPPS, keep the certificate hostname in the URI. The connection uses the configured IPv4 address.
-2. Check the selected size. When the printer reports loaded media, the plugin prefers a matching profile. A4 and US Letter print one 100 × 62 mm label per sheet with a 10 mm offset from the upper left. The preview shows only the label. Other supported labels rotate as needed to fit the advertised media dimensions. Use **Find printers** again to refresh the list of supported sizes after a roll change.
+2. Check the selected size. New IPP printers default to **Detect automatically (recommended)**. Existing manual selections are preserved. A4 and US Letter print one 100 × 62 mm label per sheet with a 10 mm offset from the upper left. The preview shows only the label. Other supported labels rotate as needed to fit the advertised media dimensions. Use **Find printers** again to refresh the manual list of supported sizes.
 3. Choose **Check status** and print one sample before saving. Quick print and authorized API clients use the saved configuration.
 
 For slow IPP prints, expand the connection diagnostics after a sample print. The request size includes IPP attributes. A completed upload does not prove that the printer accepted or printed the job. If the response times out, check the device before sending another label. The plugin never resends the job automatically.
 
 Before each job the driver checks for an idle printer accepting jobs, a matching advertised media size and a compatible document format. The driver prefers compatible monochrome PWG Raster, then PDF, then Apple Raster (`image/urf`, W8 grayscale). Raster output requires 300 or 600 dpi. If a URF printer omits color capabilities, the driver assumes W8 and uses the reported resolution. Printer authentication and color-only URF are unsupported. No job is resent in another format.
 
-**Loaded media.** The inspector, status check and print preflight read IPP `media-col-ready` (structured dimensions in hundredths of a millimetre) and `media-ready`. When a single supported profile matches the reported size, **Apply** preselects it. Review and save the selection. A subsequent status check or print never changes your saved size. A reported mismatch stops the job before transmission. Width alone can rule out a different width but cannot prove the roll type or length. If the printer reports no usable size, verify the stock manually.
+**Loaded media.** The inspector, status check and print preflight read IPP `media-col-ready` (structured dimensions in hundredths of a millimetre) and `media-ready`. Automatic selection uses one unambiguous loaded size with a matching supported profile. If detection fails or multiple sizes are loaded, choose the correct size manually. A manual selection still blocks a reported mismatch.
+
+If the printer reports only a width, confirm you have continuous media and enter the desired cut length under **Continuous media length**. Save it for Quick print and device clients. The printer must advertise a compatible size range. A width alone cannot identify the roll type. Clear the length to prevent width-only printing. A full fixed size takes precedence over a saved length.
+
+Load a new preview or reopen Quick print after changing media. The plugin checks again before sending each job and stops if the size differs from the preview. Device clients get a fresh size before rendering. Detected sizes are never saved as a fallback.
 
 **Optional SNMP lookup.** If IPP reports no size, enable **Check media via SNMP if IPP reports no size** in generic IPP settings and inspect the printer again. The plugin reads only `prtInputMediaName.1.1` using SNMPv1 (community `public`, UDP 161) from the printer address. This is separate from IPPS and unencrypted. Use only on trusted networks. Missing or unrecognized data leaves media selection manual. The printer must expose a metric size for this lookup to help. Printing still uses IPP.
 
-**Fixed labels.** The inspector reads dimensions from advertised IPP media keywords and sends the matching original keyword. If loaded media is unavailable, check the physical stock manually. The Brother QL-810W profile was tested with simulated IPP responses matching a user's report. CUPS decoded the generated URF pages. Physical printing on this model still needs verification.
+**Fixed labels.** The inspector reads dimensions from advertised IPP media keywords and sends the matching original keyword. If loaded media is unavailable, check the physical stock manually. A user confirmed physical printing on a Brother QL-810W with the 1.1.3 test build, including detection of 29 × 90 mm stock and rejection of a mismatched size. Automatic selection in 1.1.4 has been tested with simulated printer responses.
 
 **Continuous media.** When the printer advertises minimum and maximum sizes, choose the custom size option and enter width across the roll and feed length in millimetres. Use up to two decimal places. The driver validates the dimensions again before sending a `media-col` collection. Device-specific roll widths, sensors and cutting options may restrict what works within the reported range. The plugin limits dimensions to 12–216 mm wide, 12–1000 mm long and 70,000 mm² total. Start with one sample.
 
@@ -225,10 +229,10 @@ Run `node tests/theme-frame.cjs` to check the embedded themes, live color overri
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-1.1.3.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-1.1.4.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v1.1.3`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v1.1.4`. The release job publishes the tested ZIP and checksum.
 
 ## References
 

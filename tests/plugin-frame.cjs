@@ -90,6 +90,14 @@ const assert = require('node:assert/strict');
         contentType:'image/svg+xml', headers:{'X-Preview-Id':'id7'},
         body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="62"/>'});
       if (path.endsWith('/status')) {
+        const c = req.postDataJSON();
+        if (c.roll === 'auto') {
+          const width = c.ip.endsWith('.19');
+          if (width && !c.auto_length) return route.fulfill({status:502,json:{detail:{
+            code:'ippAutoLength', status:{width_only:true, loaded_media:['62 mm'],media_source:'SNMP'}}}});
+          return route.fulfill({json:{ready:true, resolved_roll: width ? 'roll-62x'+c.auto_length :
+            c.ip.endsWith('.18') ? '38x90' : 'Letter'}});
+        }
         if (req.postDataJSON().model === '450t') {
           assert.equal(req.postDataJSON().roll,'11354');
           assert.equal(req.postDataJSON().snmp,true);
@@ -105,7 +113,7 @@ const assert = require('node:assert/strict');
       if (path.endsWith('/print')) {
         jobs.push([path, req.postDataJSON().snmp, req.headers()['x-preview-id']]);
         if (req.postDataJSON().model === 'ipp') {
-          assert.deepEqual(req.postDataJSON(), {printer_name:'Büro',ip:'192.168.10.17',model:'ipp',port:631,roll:'Letter',
+          assert.deepEqual(req.postDataJSON(), {printer_name:'Büro',ip:'192.168.10.17',model:'ipp',port:631,roll:'auto',preview_roll:'Letter',
             ipp_uri:'ipp://laser.local:631/ipp/print',snmp:false,raw_only:false});
           return route.fulfill({json:{job:117,confirmed:true}});
         }
@@ -279,7 +287,7 @@ const assert = require('node:assert/strict');
     await el('inspect').click();
     await el('applyPrinter').click();
     assert.equal(await el('model').inputValue(),'ipp');
-    assert.equal(await el('roll').inputValue(),'Letter');
+    assert.equal(await el('roll').inputValue(),'auto');
     assert.equal(await el('port').inputValue(),'631');
     assert(await el('brotherOptions').isHidden());
     await el('printerName').fill(' Büro ');
@@ -345,8 +353,9 @@ const assert = require('node:assert/strict');
     assert.match(await el('ippInfo').textContent(),/38 × 90 mm · media-col-ready/);
     await el('applyPrinter').click();
     assert.deepEqual(await el('roll').locator('option').allTextContents(),
-      ['29x90 · 29 × 90 mm','38 × 90 mm','12 × 12.7 mm','62x100 · 62 × 100 mm']);
-    assert.equal(await el('roll').inputValue(),'38x90');
+      ['Automatisch erkennen (empfohlen)','29x90 · 29 × 90 mm','38 × 90 mm','12 × 12.7 mm','62x100 · 62 × 100 mm']);
+    assert.equal(await el('roll').inputValue(),'auto');
+    await el('autoDetected').getByText(/38 × 90 mm/).waitFor();
     assert(!(await el('ippSnmp').isChecked()));
     await el('ippSnmp').check();
     await el('roll').selectOption('12x12.7');
@@ -356,6 +365,9 @@ const assert = require('node:assert/strict');
     await el('ippAddress').fill('continuous.local');
     await el('inspect').click();
     await el('applyPrinter').click();
+    await el('autoLength').fill('80.25');
+    await el('preview').click();
+    await el('autoDetected').getByText(/62 × 80.25 mm/).waitFor();
     await el('roll').selectOption('custom-size');
     await el('rollWidth').fill('62');
     await el('rollLength').fill('80.25');

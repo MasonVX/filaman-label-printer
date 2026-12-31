@@ -45,7 +45,8 @@ class Settings(BaseModel):
     model: Literal[*DRIVERS]
     ip: IPv4Address
     port: int = Field(strict=True, ge=1, le=65535)
-    roll: Roll
+    roll: Literal["auto"] | Roll
+    auto_length: float | None = Field(None, strict=True, ge=12, le=1000, multiple_of=0.01)
     printer_name: str | None = Field(None, max_length=80)
     certificate_sha256: Fingerprint | None = None
     ipp_uri: str | None = Field(None, max_length=1024)
@@ -75,8 +76,11 @@ class Settings(BaseModel):
             raise ValueError("SNMP requires a supported printer with send-only mode disabled.")
         if self.raw_only and self.model != "ql720nw":
             raise ValueError("Send-only mode requires the Brother QL-720NW.")
+        if self.auto_length is not None and self.roll != "auto":
+            raise ValueError("Automatic length requires automatic media selection.")
         if self.model == "ipp":
-            media.dimensions(self.roll)
+            if self.roll != "auto":
+                media.dimensions(self.roll)
         elif self.roll not in DRIVERS[self.model].ROLLS:
             raise ValueError("Select a roll supported by this printer.")
         return self
@@ -188,8 +192,29 @@ def png(image):
     return Response(out.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
+class PrintSettings(Settings):
+    # A preview belongs to a concrete profile. Never persist it as a fallback.
+    preview_roll: Roll | None = None
+
+    @field_validator("preview_roll")
+    @classmethod
+    def validate_preview(cls, value):
+        if value is not None:
+            media.dimensions(value)
+        return value
+
+    def render_roll(self):
+        if self.roll != "auto":
+            return self.roll
+        if not self.preview_roll:
+            raise HTTPException(409, {"code": "stale", "message": "Reload the label preview."})
+        return self.preview_roll
+
+
 @admin.post("/test/{action}")
-def test(action: Literal["status", "print"], settings: Settings):
+def test(action: Literal["status", "print"], settings: PrintSettings):
+    if action == "print":
+        settings.render_roll()
     return dispatch(settings, action == "print")
 
 
@@ -251,11 +276,11 @@ async def spool_preview(spool_id: int, roll: Roll, request: Request, db: DBSessi
 
 
 @admin.post("/spool/{spool_id}/print")
-async def spool_print(spool_id: int, settings: Settings, request: Request, db: DBSession,
+async def spool_print(spool_id: int, settings: PrintSettings, request: Request, db: DBSession,
                       preview_id: str = Header(alias="X-Preview-Id"),
                       preset_id: int | None = Query(None, ge=0),
                       principal=RequirePermission("spools:read")):
-    image, current_id = await render(request, db, principal, spool_id, settings.roll, preset_id)
+    image, current_id = await render(request, db, principal, spool_id, settings.render_roll(), preset_id)
     if current_id != preview_id:
         raise HTTPException(409, {"code": "stale", "message": "The label changed. Reload the preview."})
     return await run_in_threadpool(dispatch, settings, True, image)
@@ -328,7 +353,7 @@ def failure(detail):
     code = detail["code"]
     if code in ("timeout", "disconnected") and (detail.get("diagnostics") or {}).get("stage") == "connect":
         return "printer_offline"
-    if code == "ippMediaMismatch":
+    if code in ("ippMediaMismatch", "ippAutoMissing", "ippAutoLength"):
         return "roll_mismatch"
     if code in ("printer_busy", "roll_mismatch", "timeout"):
         return code
@@ -376,7 +401,7 @@ async def live_status(db: DBSession, response: Response, principal=Depends(clien
     return result({"printer_busy": "busy", "printer_offline": "offline"}.get(reason, "unknown"), reason)
 
 
-async def prepare(job, request, db, principal, grant, settings):
+async def prepare(job, request, db, principal, grant, settings, deadline):
     available = await access.allowed(db, grant)
     if job.template_id not in available:
         return None, "template_unavailable"
@@ -391,12 +416,22 @@ async def prepare(job, request, db, principal, grant, settings):
         if exc.status_code == 409:
             return None, "printer_busy"
         raise
+    if settings.roll == "auto":
+        try:
+            status = await run_in_threadpool(bounded_dispatch, deadline, settings)
+        except HTTPException as exc:
+            if exc.status_code in (409, 502):
+                return None, failure(exc.detail)
+            raise
+        if not status["ready"]:
+            return None, problem(status)
+        settings.preview_roll = status["resolved_roll"]
     preset = 0 if job.template_id == "default" else int(job.template_id.split(":")[1])
     # FilaMan scopes saved designs and images by user_id. Pass only the
     # authorized template owner to the renderer, never their session or roles.
     renderer = SimpleNamespace(user_id=grant["owner"]) if preset else principal
     try:
-        image, _ = await render(request, db, renderer, job.spool_id, settings.roll, preset)
+        image, _ = await render(request, db, renderer, job.spool_id, settings.render_roll(), preset)
     except HTTPException as exc:
         if exc.status_code == 422 or (exc.status_code == 404 and exc.detail == "Label preset not found"):
             return None, "template_unavailable"
@@ -425,7 +460,8 @@ async def print_spool(job: PrintRequest, request: Request, db: DBSession,
                 return result(*previous)
             reserved = True
             settings = config()
-            image, reason = await prepare(job, request, db, principal, grant, settings)
+            attempt = PrintSettings(**settings.model_dump(mode="json")) if settings else None
+            image, reason = await prepare(job, request, db, principal, grant, attempt, deadline)
             outcome = "not_sent"
             if image is not None:
                 # A revocation or printer change during rendering cancels this attempt.
@@ -435,7 +471,7 @@ async def print_spool(job: PrintRequest, request: Request, db: DBSession,
                     reason = "printer_error"
                 else:
                     submitting = True
-                    reply = await run_in_threadpool(bounded_dispatch, deadline, settings, image)
+                    reply = await run_in_threadpool(bounded_dispatch, deadline, attempt, image)
                     outcome = "confirmed" if reply.get("confirmed") else "sent_unconfirmed"
     except HTTPException as exc:
         if not reserved:

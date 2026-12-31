@@ -250,19 +250,28 @@ async def execute(config, printing, image):
             if attrs["operations-supported"] and 2 not in attrs["operations-supported"]:
                 raise PrinterError("ippFormat")
             fmt, dpi, kind = choose_format(attrs)
-            media = media_name(config.roll, attrs["media-supported"] or attrs["media-ready"])
-            custom = config.roll.startswith("roll-")
+            names = attrs["media-supported"] or attrs["media-ready"]
             trace.step("ippMediaCheck")
             sizes, source = await detect_media(attrs, ip, getattr(config, "ipp_snmp", False))
             detected = media_info(sizes, source)
-            if not media or (sizes and not stock.matches(config.roll, sizes)):
-                raise PrinterError("ippMediaMismatch", dict(selected_media=config.roll, **detected))
+            roll = config.roll
+            if roll == "auto":
+                roll = stock.automatic_profile(names, sizes, config.auto_length)
+                if not roll:
+                    width = detected["width_only"] and len(set(sizes)) == 1 and stock.roll_range(names)
+                    raise PrinterError("ippAutoLength" if width else "ippAutoMissing", detected)
+                if printing and roll != config.preview_roll:
+                    raise PrinterError("ippMediaMismatch", dict(selected_media=config.preview_roll, **detected))
+            media = media_name(roll, names)
+            custom = roll.startswith("roll-")
+            if not media or (sizes and not stock.matches(roll, sizes)):
+                raise PrinterError("ippMediaMismatch", dict(selected_media=roll, **detected))
             if custom and attrs.get("media-col-supported") and "media-size" not in attrs["media-col-supported"]:
                 raise PrinterError("ippMediaMismatch", dict(
-                    selected_media=config.roll, no_media_size=True))
+                    selected_media=roll, no_media_size=True))
             state = (attrs["printer-state"] or [0])[0]
             status = dict(ipp=True, model=info["model"], state=state, format=fmt,
-                          media=media, media_reported=bool(sizes), **detected, dpi=dpi, reasons=attrs["printer-state-reasons"],
+                          resolved_roll=roll, media=media, media_reported=bool(sizes), **detected, dpi=dpi, reasons=attrs["printer-state-reasons"],
                           ready=state == 3 and attrs["printer-is-accepting-jobs"] == [True])
             if not printing:
                 trace.step("done")
@@ -270,12 +279,12 @@ async def execute(config, printing, image):
             if not status["ready"]:
                 raise PrinterError("not_ready", status)
             trace.step("ippEncode")
-            data = document(image if image is not None else sample(config.roll),
-                            config.roll, media, fmt, dpi, kind)
+            data = document(image if image is not None else sample(roll),
+                            roll, media, fmt, dpi, kind)
             payload = print_job(info["uri"], fmt, media, data,
-                                custom_roll=config.roll if custom else None)
+                                custom_roll=roll if custom else None)
             timeout = remaining_timeout(15)
-            details.update(request_bytes=len(payload), document_format=fmt, roll=config.roll)
+            details.update(request_bytes=len(payload), document_format=fmt, roll=roll)
             trace.step("ippSubmit")
             trace.print_started = True
             response = await asyncio.wait_for(

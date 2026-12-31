@@ -228,6 +228,14 @@ html { scroll-padding-bottom:calc(12px + var(--save-height,0px)) }
   <label><span data-t="roll"></span>
     <select id="roll"></select>
   </label>
+  <div id="autoMedia" hidden>
+    <output id="autoDetected" aria-live="polite"></output>
+    <details id="autoOptions">
+      <summary data-t="autoContinuous"></summary>
+      <label><span data-t="rollLength"></span><input id="autoLength" type="number" min="12" max="1000" step="0.01"></label>
+      <p class="hint" data-t="autoHint"></p>
+    </details>
+  </div>
   <div id="customRoll" hidden>
     <div class="split">
       <label><span data-t="rollWidth"></span><input id="rollWidth" type="number" min="12" max="216" step="0.01"></label>
@@ -408,6 +416,12 @@ const strings = {
     "roll": "Loaded roll",
     "rollHint": "Check the number against the loaded roll. Printing uses the settings shown, even before saving.",
     "findPrinter": "Find printers",
+    "autoSelect": "Detect automatically (recommended)",
+    "autoContinuous": "Continuous media length",
+    "autoHint": "Only enter a length for continuous media. If only a width is reported, the printer cannot confirm the roll type. Clear the length to stop printing in that case.",
+    "detected": "Detected",
+    "ippAutoMissing": "Cannot identify a single supported size. Select the media manually.",
+    "ippAutoLength": "Only the width is known. Enter a supported length for continuous media or select a fixed size manually.",
     "ippMediaMismatch": "The selected size is not reported as supported or loaded.",
     "genericIpp": "Generic (IPP/IPPS)",
     "ippFormat": "No compatible IPP print format or resolution.",
@@ -628,6 +642,12 @@ const strings = {
     "roll": "Eingelegte Rolle",
     "rollHint": "Vergleiche die Nummer mit der eingelegten Rolle. Der Druck verwendet die sichtbaren Einstellungen, auch vor dem Speichern.",
     "findPrinter": "Drucker suchen",
+    "autoSelect": "Automatisch erkennen (empfohlen)",
+    "autoContinuous": "Länge für Endlosrollen",
+    "autoHint": "Nur für Endlosrollen eine Länge eintragen. Bei reiner Breitenangabe ist die Rollenart unbekannt. Ohne eingetragene Länge stoppt der Druck in diesem Fall.",
+    "detected": "Erkannt",
+    "ippAutoMissing": "Keine eindeutige unterstützte Größe erkannt. Bitte das Medium manuell auswählen.",
+    "ippAutoLength": "Nur die Breite ist bekannt. Für Endlosrollen eine unterstützte Länge eintragen oder ein festes Format manuell auswählen.",
     "ippMediaMismatch": "Der Drucker meldet das gewählte Format nicht als unterstützt oder eingelegt.",
     "genericIpp": "Generisch (IPP/IPPS)",
     "ippFormat": "Kein kompatibles IPP-Druckformat oder keine passende Auflösung.",
@@ -838,7 +858,22 @@ function customRoll() {
 function selectedRoll() {
   return $('model').value === 'ipp' && $('roll').value === customRollId ? customRoll() : $('roll').value;
 }
+let resolvedRoll = null;
+const automatic = () => selectedRoll() === 'auto';
+const previewRoll = () => automatic() ? resolvedRoll : selectedRoll();
+function showDetected(status) {
+  const roll = status?.resolved_roll || null;
+  if (roll !== resolvedRoll) clearPreview();
+  resolvedRoll = roll;
+  const text = roll ? t('detected')+' · '+sizeLabel(roll)+' mm' : '';
+  $('autoDetected').textContent = status?.width_only ? loadedMedia(status) : text;
+  if (status?.width_only) $('autoOptions').open = true;
+  $('stock').textContent = text;
+  document.querySelector('[data-t="sheetHint"]').hidden = !['A4','Letter'].includes(roll);
+}
 function updateCustomRoll() {
+  $('autoMedia').hidden = !automatic();
+  $('autoLength').disabled = !automatic();
   const custom = $('model').value === 'ipp' && $('roll').value === customRollId;
   $('customRoll').hidden = !custom;
   $('rollWidth').required = $('rollLength').required = custom;
@@ -864,9 +899,10 @@ function updateRolls(preferred=null) {
     const prefix = model === 'ipp' && !Object.hasOwn(profiles.ipp,id) ? '' : id+' · ';
     return new Option(prefix+size+' mm'+(id==='DK-22205' ? ' ('+t('continuous')+')' : ''),id);
   });
+  if (model === 'ipp') options.unshift(new Option(t('autoSelect'),'auto'));
   const dynamic = model === 'ipp' && dimensions(preferred);
   if (model === 'ipp' && (ippRange || dynamic)) options.push(new Option(t('customSize'),customRollId));
-  if (preferred && model === 'ipp' && !dynamic && !entries.some(([id]) => id === preferred))
+  if (preferred && preferred !== 'auto' && model === 'ipp' && !dynamic && !entries.some(([id]) => id === preferred))
     options.push(new Option(sizeLabel(preferred)+' mm',preferred));
   $('roll').replaceChildren(...options);
   if (dynamic) {
@@ -882,6 +918,7 @@ function loadedMedia(s) {
   return [t('ippReady'),s.loaded_media.join(', '),s.media_source,s.width_only && t('widthOnly')].filter(Boolean).join(' · ');
 }
 function statusText(s) {
+  if (!s.ipp && !s.selected_media && s.loaded_media) return loadedMedia(s);
   if (s.selected_media) return [
     t('ippStock')+' · '+sizeLabel(s.selected_media)+' mm',
     s.no_media_size ? t('ippNoCustom') : loadedMedia(s)
@@ -938,6 +975,8 @@ function translate(locale) {
   lang = Object.hasOwn(strings, language) ? language : 'en';
   document.documentElement.lang = lang;
   document.querySelectorAll('[data-t]').forEach(node => node.textContent = t(node.dataset.t));
+  const autoOption = $('roll').querySelector('option[value="auto"]');
+  if (autoOption) autoOption.textContent = t('autoSelect');
   const customOption = [...$('roll').options].find(o => o.value === customRollId);
   if (customOption) customOption.textContent = t('customSize');
   updateCustomRoll();
@@ -1026,6 +1065,7 @@ function setCertificate(pin) {
   $('savedFingerprint').textContent = approvedPin ? digestText(approvedPin) : '';
 }
 const settings = () => ({
+  ...(automatic() && $('autoLength').value ? {auto_length:Number($('autoLength').value)} : {}),
   ...(approvedPin ? {certificate_sha256:approvedPin} : {}),
   ...($('printerName').value.trim() ? {printer_name:$('printerName').value.trim()} : {}),
   ...($('model').value === 'ipp' && $('ippUri').value.trim() ? {ipp_uri:$('ippUri').value.trim()} : {}),
@@ -1060,7 +1100,7 @@ function clearPreview() {
   show('result','');
   diagnostics('result');
   const sheet = $('model').value === 'ipp' && ['A4','Letter'].includes(selectedRoll());
-  $('stock').textContent = selectedRoll() + (sheet ? ' · 100 × 62 mm' : ' · 300 DPI');
+  $('stock').textContent = automatic() ? (resolvedRoll ? sizeLabel(resolvedRoll)+' mm' : '') : selectedRoll() + (sheet ? ' · 100 × 62 mm' : ' · 300 DPI');
 }
 async function request(path, method='GET', png=false, verifiedId=null, body=undefined, signal=undefined) {
   const options = {method, signal, credentials:'same-origin', cache:'no-store', redirect:'error'};
@@ -1118,6 +1158,7 @@ async function perform(id, work, sending=false) {
   else show(id, t('busy'));
   try { await work(); }
   catch (error) {
+    if (automatic() && !sending) showDetected(error.detail?.status);
     diagnostics(id, error.detail?.diagnostics);
     show(id, errorText(error, sending), true);
   } finally {
@@ -1127,7 +1168,7 @@ async function perform(id, work, sending=false) {
 }
 function spoolPath(action) {
   const query = new URLSearchParams();
-  if (action === 'preview') query.set('roll', selectedRoll());
+  if (action === 'preview') query.set('roll', previewRoll());
   if ($('preset').value) query.set('preset_id', $('preset').value);
   return base + '/spool/' + Number($('spoolId').value) + '/' + action + (query.size ? '?' + query : '');
 }
@@ -1136,7 +1177,12 @@ function loadPreview() {
   if (!selectedRoll()) return;
   if (spoolMode && !$('spoolId').reportValidity()) return;
   return perform('result', async () => {
-    const path = spoolMode ? spoolPath('preview') : base + '/preview/' + selectedRoll();
+    if (automatic()) {
+      if (!$('ip').value || !validPrinter()) return show('result','');
+      showDetected(await request(base+'/test/status','POST'));
+      if (!resolvedRoll) throw Error();
+    }
+    const path = spoolMode ? spoolPath('preview') : base + '/preview/' + previewRoll();
     $('image').src = URL.createObjectURL(await fetchPreview(path, true));
     await $('image').decode();
     $('image').hidden = $('print').disabled = false;
@@ -1146,6 +1192,10 @@ function loadPreview() {
   });
 }
 function validPrinter() {
+  if (automatic() && !$('autoLength').validity.valid) {
+    $('autoOptions').open = true;
+    return $('autoLength').reportValidity();
+  }
   return $('ip').reportValidity() && $('port').reportValidity() &&
     (selectedRoll() ? true : ($('rollWidth').reportValidity(), $('rollLength').reportValidity(), false));
 }
@@ -1315,17 +1365,14 @@ $('applyPrinter').onclick = () => {
   $('ippUri').value = generic ? selectedPrinter.uri : '';
   setCertificate(generic && selectedPrinter.certificate_sha256);
   $('port').value = generic ? (new URL(selectedPrinter.uri).port || 631) : 9100;
-  const current = $('roll').value;
   if (changed) $('method').value = 'snmp';
   if (generic) {
     if (!samePrinter) $('rollWidth').value = $('rollLength').value = '';
     ippProfiles = Array.isArray(selectedPrinter.profiles) ? selectedPrinter.profiles : null;
     ippRange = selectedPrinter.roll_range || null;
-    // The inspector orders loaded media first. Do not retain a sheet from a different printer.
-    const available = ippProfiles || [];
-    const keep = samePrinter && (available.includes(current) || current === customRollId && ippRange);
-    const preferred = selectedPrinter.loaded_profile || (keep ? selectedRoll() : available[0]);
-    updateRolls(preferred);
+    if (!samePrinter) $('autoLength').value = '';
+    updateRolls(samePrinter ? selectedRoll() : 'auto');
+    if (selectedPrinter.width_only) $('autoOptions').open = true;
     if (selectedPrinter.loaded_width && ippRange) {
       $('rollWidth').value = selectedPrinter.loaded_width;
       // Width alone does not distinguish a die-cut label from continuous stock.
@@ -1350,6 +1397,11 @@ $('setup').oninput = event => {
     updateRolls();
   }
   if (['roll','rollWidth','rollLength'].includes(event.target.id)) updateCustomRoll();
+  if (['roll','model','ippUri','ip','port','ippSnmp','autoLength'].includes(event.target.id)) {
+    resolvedRoll = null;
+    $('autoDetected').textContent = '';
+    if (automatic()) clearPreview();
+  }
   updateMode();
   updateSaveBar();
   if (spoolMode || ['rollWidth','rollLength'].includes(event.target.id)) clearPreview();
@@ -1379,6 +1431,10 @@ function restorePrinter(config) {
   $('model').value = config?.model || 'ipp';
   $('ip').value = config?.ip || '';
   $('port').value = config?.port ?? 631;
+  resolvedRoll = null;
+  $('autoDetected').textContent = '';
+  $('autoLength').value = config?.auto_length ?? '';
+  $('autoOptions').open = !!config?.auto_length;
   updateRolls(config?.roll || null);
   $('printerName').value = config?.printer_name || '';
   $('ippUri').value = config?.ipp_uri || '';
@@ -1467,6 +1523,7 @@ window.addEventListener('pageshow', () => guardNavigation(!!dirty()));
 $('status').onclick = () => validPrinter() && perform('connection', async () => {
   closeConfirmation();
   const s = await request(base + '/test/status', 'POST');
+  if (automatic()) showDetected(s);
   diagnostics('connection', s.diagnostics);
   if (s.tcp_only) return show('connection', t('tcpOnly'));
   show('connection', t(s.ready ? 'ready' : 'blocked')+' · '+statusText(s), !s.ready);
@@ -1491,7 +1548,7 @@ $('print').onclick = () => {
   const title = spoolMode ? t('spool')+' #'+$('spoolId').value : t('sample');
   $('question').textContent = t(cfg.raw_only ? 'rawConfirm' : cfg.snmp ? 'snmpConfirm' : 'send');
   $('destination').textContent = [
-    title+' · '+(selectedRoll() || ''),
+    title+' · '+(previewRoll() || ''),
     (cfg.printer_name || $('model').selectedOptions[0].textContent)+' · '+cfg.ip+':'+cfg.port,
     cfg.model === 'ql720nw' ? $('method').selectedOptions[0].textContent : ''
   ].filter(Boolean).join('\n');
@@ -1514,7 +1571,9 @@ $('confirmPrint').onclick = () => {
   previewKey = null;
   $('print').disabled = true;
   perform('result', async () => {
-    const job = await request(path, 'POST', false, previewId);
+    const body = settings();
+    if (automatic()) body.preview_roll = resolvedRoll;
+    const job = await request(path, 'POST', false, previewId, body);
     diagnostics('result', job.diagnostics);
     if (job.counter_before !== undefined) {
       const note = t(job.counter_after > job.counter_before ? 'counterHint' : 'unconfirmed');
@@ -1686,7 +1745,7 @@ const search = $('quickSearch'), more = $('quickMore'), previews = $('quickPrevi
 const message = (text, error=false) => show('quickResult', text, error);
 const explain = (error, sending=false) => error.detail?.code === 'denied' ? t('quickDenied') : errorText(error, sending);
 const cards = new Map();
-let cfg, printing = false, page = 0, timer, queryVersion = 0, adminStarted = false;
+let cfg, quickRoll, printing = false, page = 0, timer, queryVersion = 0, adminStarted = false;
 const selected = () => [...cards.values()].filter(c => c.check.checked);
 function update() {
   const chosen = selected();
@@ -1695,7 +1754,7 @@ function update() {
 }
 function path(card, action) {
   const query = new URLSearchParams({preset_id:preset.value});
-  if (action === 'preview') query.set('roll', cfg.roll);
+  if (action === 'preview') query.set('roll', quickRoll);
   return base+'/spool/'+card.id+'/'+action+'?'+query;
 }
 function clearCard(c) {
@@ -1829,9 +1888,13 @@ async function openQuick() {
     if (!config) return message(t('quickSetup'), true);
     cfg = config;
     $('quickPrinter').textContent = cfg.printer_name || [...$('model').options].find(o => o.value === cfg.model).textContent;
-    const size = cfg.model === 'ipp' ? sizeLabel(cfg.roll) : profiles[cfg.model]?.[cfg.roll];
-    const stockName = cfg.model === 'ipp' && !Object.hasOwn(profiles.ipp,cfg.roll)
-      ? (dimensions(cfg.roll) ? t('continuous') : '') : cfg.roll;
+    const status = cfg.roll === 'auto' ? await request(base+'/test/status','POST',false,null,cfg) : null;
+    if (version !== queryVersion) return;
+    quickRoll = status ? status.resolved_roll : cfg.roll;
+    if (!quickRoll) return message(t('ippAutoMissing'), true);
+    const size = cfg.model === 'ipp' ? sizeLabel(quickRoll) : profiles[cfg.model]?.[quickRoll];
+    const stockName = cfg.model === 'ipp' && !Object.hasOwn(profiles.ipp,quickRoll)
+      ? (dimensions(quickRoll) ? t('continuous') : '') : quickRoll;
     $('quickStock').textContent = [stockName, size && size+' mm',cfg.raw_only && t('quickRaw')].filter(Boolean).join(' · ');
     const presets = await request('/api/v1/labels/presets');
     if (version !== queryVersion) return;
@@ -1873,7 +1936,7 @@ printButton.onclick = async () => {
   try {
     message(t('busy'));
     const current = await request(base+'/config');
-    if (!current || Object.keys(cfg).some(k => cfg[k] !== current[k])) {
+    if (!current || Object.keys({...current,...cfg}).some(k => cfg[k] !== current[k])) {
       for (const c of cards.values()) c.token = null;
       return message(t('quickChanged'), true);
     }
@@ -1881,7 +1944,8 @@ printButton.onclick = async () => {
       message(t('sending')+' '+(i+1)+' / '+chosen.length);
       active = c;
       sending = true;
-      const result = await request(path(c,'print'), 'POST', false, c.token, cfg);
+      const body = cfg.roll === 'auto' ? {...cfg, preview_roll:quickRoll} : cfg;
+      const result = await request(path(c,'print'), 'POST', false, c.token, body);
       sending = false;
       c.check.checked = false;
       c.token = null;

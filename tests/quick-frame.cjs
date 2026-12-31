@@ -15,6 +15,7 @@ const assert = require('node:assert/strict');
     page.setDefaultTimeout(6000);
     const requests = [], jobs = [], errors = [];
     let heldPreview, releasePreview;
+    let auto = false;
     let rendering = false, collisions = 0, busyReplies = 0;
     const rendered = [];
     let releasePrint, printStarted, failId = null, holdId = null;
@@ -31,6 +32,9 @@ const assert = require('node:assert/strict');
         contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'});
       requests.push({path, query:url.searchParams, method:req.method()});
       if (path === '/api/v1/me') return route.fulfill({json:{language:'de'}});
+      if (auto && path.endsWith('/config')) return route.fulfill({json:{
+        model:'ipp',ip:'192.168.10.8',port:631,roll:'auto'}});
+      if (auto && path.endsWith('/test/status')) return route.fulfill({json:{resolved_roll:'29x90'}});
       if (path === '/api/v1/label-printer/config') return route.fulfill({json:{
         printer_name:'Werkstatt',model:'ql720nw',ip:'192.168.10.8',port:9100,roll:'DK-22205',snmp:true,raw_only:false}});
       if (path === '/api/v1/labels/presets') return route.fulfill({json:[
@@ -218,6 +222,8 @@ const assert = require('node:assert/strict');
     await el('grantNotice').waitFor();
     await el('manageGrants').click();
     await el('setup').waitFor({state:'visible'});
+    holdId = failId = null;
+    auto = true;
     await el('openQuick').click();
     await checks.first().waitFor({state:'visible'});
     assert.equal(await el('quickSearch').inputValue(), '');
@@ -227,6 +233,14 @@ const assert = require('node:assert/strict');
       await page.setViewportSize({width,height:800});
       assert(await el('quick').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     }
+    assert.match(await el('quickStock').textContent(), /29 × 90 mm/);
+    await checks.first().check();
+    await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/spool/112/print?preset_id=12')),
+      el('quickPrint').click()
+    ]);
+    assert.equal(jobs.at(-1).config.preview_roll,'29x90');
+    assert.equal(jobs.at(-1).config.roll,'auto');
     assert.equal(collisions,0);
     assert.deepEqual(errors,[]);
     await page.close();

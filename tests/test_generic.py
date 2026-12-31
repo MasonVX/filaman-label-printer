@@ -88,6 +88,45 @@ class GenericPrinter(unittest.TestCase):
             read.assert_not_called()
         self.send.assert_not_awaited()
 
+    def test_auto_fixed_then_roll_change(self):
+        self.cfg.roll = "auto"
+        self.cfg.auto_length = 80
+        self.attrs.update({"media-ready": [], "media-supported": ["label_38x90mm", "label_29x90mm"],
+                           "media-col-ready": [{"media-size": {"x-dimension": 2900, "y-dimension": 9000}}]})
+        self.cfg.preview_roll = generic.run(self.cfg)["resolved_roll"]
+        self.assertEqual(self.cfg.preview_roll, "29x90")
+        self.attrs["media-col-ready"] = [{"media-size-name": "label_38x90mm"}]
+        with self.assertRaises(PrinterError) as err:
+            generic.run(self.cfg, True)
+        self.assertEqual(err.exception.code, "ippMediaMismatch")
+        self.send.assert_not_awaited()
+        self.cfg.preview_roll = generic.run(self.cfg)["resolved_roll"]
+        generic.run(self.cfg, True)
+        self.assertIn(b"label_38x90mm", self.send.await_args.args[-1])
+
+    def test_auto_continuous_requires_explicit_length_and_width(self):
+        self.cfg.roll = "auto"
+        self.cfg.auto_length = None
+        self.cfg.ipp_snmp = True
+        self.attrs.update({"media-ready": [], "media-supported": ["label_62x100mm",
+                           "roll_min_12x12.7mm", "roll_max_62x1000mm"]})
+        with patch.object(generic.snmp, "read", return_value="62mm"):
+            with self.assertRaises(PrinterError) as err:
+                generic.run(self.cfg)
+            self.assertEqual(err.exception.code, "ippAutoLength")
+            self.cfg.auto_length = 80.25
+            self.cfg.preview_roll = generic.run(self.cfg)["resolved_roll"]
+            self.assertEqual(self.cfg.preview_roll, "roll-62x80.25")
+            generic.run(self.cfg, True)
+            self.assertIn(b"media-col", self.send.await_args.args[-1])
+        self.cfg.ipp_snmp = False
+        for ready in ([], ["label_29x90mm"], ["label_62x100mm", "label_29x90mm"]):
+            self.attrs["media-ready"] = ready
+            with self.assertRaises(PrinterError) as err:
+                generic.run(self.cfg, True)
+            self.assertEqual(err.exception.code, "ippAutoMissing")
+        self.send.assert_awaited_once()
+
     def test_optional_snmp_fallback_and_partial_width(self):
         self.cfg.roll = "roll-62x75"
         self.attrs.update({"media-ready": [], "media-supported": ["roll_min_12x12.7mm", "roll_max_62x1000mm"]})
