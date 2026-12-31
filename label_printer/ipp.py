@@ -285,7 +285,10 @@ async def read_printer(client, scheme, host, port, path, ip):
         if len(data) >= 8 and data[0] in (1, 2) and data[2] and data[4:8] == b"\0\0\0\1":
             raise InvalidReply(f"IPP 0x{data[2:4].hex()}") from None
         raise InvalidReply(f"{len(data)} B") from None
-    model = (attrs["printer-make-and-model"] or [""])[0]
+    def identity(key):
+        return " ".join((attrs[key] or [""])[0].replace("\x00", " ").split())
+
+    model = identity("printer-make-and-model")
     driver = None
     if re.search(r"\bBrother\s+QL-720NW\b", model, re.I):
         driver = "ql720nw"
@@ -293,9 +296,8 @@ async def read_printer(client, scheme, host, port, path, ip):
         driver = "550t"
     elif FORMATS.intersection(attrs["document-format-supported"]):
         driver = "ipp"
-    # A queue name is for display only. Match dedicated drivers by model.
-    name = " ".join((attrs["printer-name"] or [""])[0].replace("\x00", " ").split())
-    display = (name or " ".join(model.replace("\x00", " ").split()))[:80].strip()
+    # Network queue names can be opaque device IDs. Keep them as a fallback.
+    display = (model or identity("printer-name"))[:80].strip()
     return dict(ip=ip, uri=uri, model=model, ipp_name=display, driver=driver, attributes=attrs)
 
 

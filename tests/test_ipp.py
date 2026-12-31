@@ -49,9 +49,16 @@ class IppTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(ipp, "exchange", return_value=packet) as exchange:
             result = await ipp.read_printer(None, "ipp", "label.local", 631, "/ipp/print", "10.0.0.1")
         self.assertIn(b"printer-name", exchange.await_args.args[-1])
-        self.assertEqual(result["ipp_name"], "Brother QL-720NW North")
+        self.assertEqual(result["ipp_name"], "Brother QL-810W")
         self.assertEqual(result["driver"], "ipp")
         self.assertEqual(result["model"], "Brother QL-810W")
+
+    async def test_queue_name_fallback_without_model(self):
+        for name, expected in [(b"  BRW123\n North\x00", "BRW123 North"), (b" ", "")]:
+            packet = response(b" \x00")[:-1] + ipp.field(0x42, b"printer-name", name) + b"\x03"
+            with patch.object(ipp, "exchange", return_value=packet):
+                result = await ipp.read_printer(None, "ipp", "label.local", 631, "/ipp/print", "10.0.0.1")
+            self.assertEqual(result["ipp_name"], expected)
 
     async def test_manual_lookup(self):
         for model, driver in [(b"DYMO LabelWriter 550 Turbo", "550t"), (b"Brother QL-820NWB", "ipp")]:

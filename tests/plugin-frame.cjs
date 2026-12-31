@@ -118,7 +118,7 @@ const assert = require('node:assert/strict');
       if (path.endsWith('/print')) {
         jobs.push([path, req.postDataJSON().snmp, req.headers()['x-preview-id']]);
         if (req.postDataJSON().model === 'ipp') {
-          assert.deepEqual(req.postDataJSON(), {printer_name:'Büro',ipp_name:'Laser Nord',ip:'192.168.10.17',model:'ipp',port:631,roll:'auto',preview_roll:'Letter',
+          assert.deepEqual(req.postDataJSON(), {printer_name:'Büro',ipp_name:'Brother HL-L2350DW',ip:'192.168.10.17',model:'ipp',port:631,roll:'auto',preview_roll:'Letter',
             ipp_uri:'ipp://laser.local:631/ipp/print',snmp:false,raw_only:false});
           return route.fulfill({json:{job:117,confirmed:true}});
         }
@@ -296,13 +296,14 @@ const assert = require('node:assert/strict');
     assert.equal(await el('port').inputValue(),'631');
     assert(await el('brotherOptions').isHidden());
     assert.equal(await el('printerName').inputValue(), '');
-    assert.equal(await el('printerName').getAttribute('placeholder'), 'Laser Nord');
+    assert.equal(await el('printerName').getAttribute('placeholder'), 'Brother HL-L2350DW');
     await el('sample').click();
     await el('print').click();
-    await el('destination').getByText(/Laser Nord/).waitFor();
+    await el('destination').getByText(/Brother HL-L2350DW/).waitFor();
     await el('cancelPrint').click();
     await el('status').click();
-    await el('connection').getByText(/Laser Nord/).waitFor();
+    await el('connection').getByText(/Brother HL-L2350DW/).waitFor();
+    assert.match(await el('connectionTrace').textContent(), /printer-name · Laser Nord/);
     assert.match(await el('connectionTrace').textContent(), /printer-make-and-model · Brother HL-L2350DW/);
     await el('printerName').fill(' Büro ');
     await el('status').click();

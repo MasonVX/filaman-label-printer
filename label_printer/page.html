@@ -862,8 +862,8 @@ let resolvedRoll = null;
 const automatic = () => selectedRoll() === 'auto';
 const previewRoll = () => automatic() ? resolvedRoll : selectedRoll();
 function showDetected(status) {
-  if (status?.ipp_name) {
-    liveIppName = status.ipp_name;
+  if (reportedName(status)) {
+    liveIppName = reportedName(status);
     $('printerName').placeholder = liveIppName;
   }
   const roll = status?.resolved_roll || null;
@@ -927,7 +927,7 @@ function statusText(s, printer=null) {
     t('ippStock')+' · '+sizeLabel(s.selected_media)+' mm',
     s.no_media_size ? t('ippNoCustom') : loadedMedia(s)
   ].join(' · ');
-  if (s.ipp) return [printer ? displayName(printer,s) : s.ipp_name || s.model, {3:t('state3'),4:t('state4'),5:t('ippStopped')}[s.state],
+  if (s.ipp) return [printer ? displayName(printer,s) : reportedName(s), {3:t('state3'),4:t('state4'),5:t('ippStopped')}[s.state],
     s.format, s.dpi+' dpi', s.loaded_media ? loadedMedia(s) : s.media, ...s.reasons.filter(r => r!=='none')].filter(Boolean).join(' · ');
   if (s.flags !== undefined) {
     return [s.model, t('state'+s.state), s.flags && t('errors')+' '+s.flags, s.stock,
@@ -1079,8 +1079,11 @@ function rememberName(name) {
   liveIppName = ippName;
   $('printerName').placeholder = liveIppName;
 }
+function reportedName(info) {
+  return [...(info?.model?.trim() || info?.ipp_name?.trim() || '')].slice(0,80).join('').trim();
+}
 function displayName(cfg, live) {
-  return cfg.printer_name || live?.ipp_name || live?.model || cfg.ipp_name ||
+  return cfg.printer_name || reportedName(live) || cfg.ipp_name ||
     [...$('model').options].find(o => o.value === cfg.model).textContent;
 }
 const settings = () => ({
@@ -1291,7 +1294,7 @@ async function inspectPrinter(address, ip, entry, pin=null) {
       return;
     }
     result.certificate_sha256 = pin;
-    result.ipp_name ||= [...(result.model || entry?.name || '').trim()].slice(0,80).join('');
+    result.ipp_name = reportedName(result) || reportedName({ipp_name:entry?.name});
     if (entry) {
       entry.driver = result.driver;
       addPrinter({...result,name:result.ipp_name});
@@ -1552,8 +1555,8 @@ window.addEventListener('pageshow', () => guardNavigation(!!dirty()));
 $('status').onclick = () => validPrinter() && perform('connection', async () => {
   closeConfirmation();
   const s = await request(base + '/test/status', 'POST');
-  if (s.ipp_name) {
-    rememberName(s.ipp_name);
+  if (s.ipp && reportedName(s)) {
+    rememberName(reportedName(s));
     updateSaveBar();
     if (previewKey) previewKey = key();
   }
