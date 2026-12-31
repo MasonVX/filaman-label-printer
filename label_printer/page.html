@@ -450,6 +450,8 @@ const strings = {
     "ippFormats": "Formats",
     "ippMedia": "Media",
     "ippReady": "Loaded media",
+    "ippNoStock": "Loaded media not reported. Check the size manually.",
+    "ippNoCustom": "The printer does not advertise media-size for custom jobs.",
     "ippStopped": "Stopped",
     "save": "Save",
     "status": "Check status",
@@ -659,6 +661,8 @@ const strings = {
     "ippFormats": "Formate",
     "ippMedia": "Medien",
     "ippReady": "Eingelegte Medien",
+    "ippNoStock": "Eingelegtes Medium nicht gemeldet. Größe manuell prüfen.",
+    "ippNoCustom": "Der Drucker meldet keine Unterstützung für media-size bei benutzerdefinierten Formaten.",
     "ippStopped": "Angehalten",
     "save": "Speichern",
     "status": "Status prüfen",
@@ -854,8 +858,13 @@ function updateRolls(preferred=null) {
   updateCustomRoll();
 }
 function statusText(s) {
+  if (s.selected_media) return [
+    t('ippStock')+' · '+sizeLabel(s.selected_media)+' mm',
+    s.no_media_size ? t('ippNoCustom') : s.loaded_media?.length
+      ? t('ippReady')+' · '+s.loaded_media.join(', ') : t('ippNoStock')
+  ].join(' · ');
   if (s.ipp) return [s.model, {3:t('state3'),4:t('state4'),5:t('ippStopped')}[s.state],
-    s.format, s.dpi+' dpi', s.media, ...s.reasons.filter(r => r!=='none')].filter(Boolean).join(' · ');
+    s.format, s.dpi+' dpi', s.media, s.media_reported === false && t('ippNoStock'), ...s.reasons.filter(r => r!=='none')].filter(Boolean).join(' · ');
   if (s.flags !== undefined) {
     return [s.model, t('state'+s.state), s.flags && t('errors')+' '+s.flags, s.stock,
             s.media === 'mismatch' && t('media_mismatch'),
@@ -1196,6 +1205,7 @@ async function inspectPrinter(address, ip, entry, pin=null) {
     const lines = [result.model, result.uri, state, ...attrs['printer-resolution-supported']];
     for (const [key,label] of [['media-ready','ippReady'],['media-supported','ippMedia'],['document-format-supported','ippFormats']]) {
       if (attrs[key].length) lines.push(t(label)+' · '+attrs[key].join(', '));
+      else if (key === 'media-ready' && result.driver === 'ipp') lines.push(t('ippNoStock'));
     }
     show('ippInfo', [t(result.driver === 'ipp' ? 'ippGenericMatch' : result.driver ? 'ippMatch' : 'ippUnknown'),...lines].filter(Boolean).join('\n'));
     selectedPrinter = result;

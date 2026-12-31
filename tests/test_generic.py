@@ -41,6 +41,37 @@ class GenericPrinter(unittest.TestCase):
         self.assertIn(b"image/urf", request)
         self.assertEqual(struct.unpack_from(">I4B8x3I", header), (1, 8, 0, 1, 4, 449, 1063, 300))
 
+    def test_ql810w_empty_loaded_media_is_not_a_mismatch(self):
+        # The printer includes media-ready with a zero-length keyword.
+        self.cfg.roll = "38x90"
+        name = b"om_brother-label-38x90mm_38x90mm"
+        packet = (bytes.fromhex("010100000000000104")
+                  + ipp.field(0x44, b"media-supported", name)
+                  + ipp.field(0x44, b"media-ready", b"")
+                  + ipp.field(0x44, b"", b"  \x00")
+                  + b"\x03")
+        attrs = ipp.parse(packet)
+        self.attrs.update({"media-ready": attrs["media-ready"], "media-supported": attrs["media-supported"],
+                           "document-format-supported": ["image/urf"],
+                           "printer-resolution-supported": ["300 × 300 dpi"]})
+        self.assertTrue(generic.run(self.cfg)["ready"])
+        generic.run(self.cfg, True)
+        self.send.assert_awaited_once()
+        self.assertIn(name, self.send.await_args.args[-1])
+
+    def test_real_loaded_media_mismatch_survives_empty_values(self):
+        self.cfg.roll = "38x90"
+        packet = (bytes.fromhex("010100000000000104")
+                  + ipp.field(0x44, b"media-ready", b"")
+                  + ipp.field(0x44, b"", b"om_brother-label-29x90mm_29x90mm")
+                  + b"\x03")
+        self.attrs.update({"media-ready": ipp.parse(packet)["media-ready"],
+                           "media-supported": ["om_brother-label-38x90mm_38x90mm"]})
+        with self.assertRaises(PrinterError) as err:
+            generic.run(self.cfg, True)
+        self.assertEqual(err.exception.code, "ippMediaMismatch")
+        self.send.assert_not_awaited()
+
     def test_urf_resolution_and_color(self):
         self.attrs["document-format-supported"] = ["image/urf"]
         self.attrs["urf-supported"] = ["W8,RS600,CP1"]

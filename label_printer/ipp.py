@@ -129,7 +129,13 @@ def parse(data, job=False):
         elif tag == 0x22 and name == "printer-is-accepting-jobs" and len(raw) == 1:
             attrs[name].append(bool(raw[0]))
         elif tag in (0x41, 0x42, 0x44, 0x49) and not job and name not in ("printer-state", "printer-is-accepting-jobs"):
-            attrs[name].append(raw.decode(errors="replace"))
+            value = raw.decode(errors="replace")
+            if name in ("media-ready", "media-supported"):
+                # Some printers return an empty keyword instead of omitting media-ready.
+                value = value.strip(" \t\r\n\x00")
+                if not value:
+                    continue
+            attrs[name].append(value)
         elif tag == 0x23 and name in ("printer-state", "operations-supported", "job-state") and len(raw) == 4:
             attrs[name].append(int.from_bytes(raw, "big"))
         elif tag == 0x32 and name.endswith("resolution-supported") and len(raw) == 9:

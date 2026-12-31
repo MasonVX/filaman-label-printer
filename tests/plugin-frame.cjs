@@ -341,6 +341,7 @@ const assert = require('node:assert/strict');
     await el('ippAddress').fill('ql810.local');
     await el('inspect').click();
     await el('ippInfo').getByText(/image\/urf/).waitFor();
+    assert.match(await el('ippInfo').textContent(),/Eingelegtes Medium nicht gemeldet/);
     await el('applyPrinter').click();
     assert.deepEqual(await el('roll').locator('option').allTextContents(),
       ['29x90 · 29 × 90 mm','38 × 90 mm','12 × 12.7 mm','62x100 · 62 × 100 mm']);

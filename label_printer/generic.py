@@ -207,12 +207,14 @@ async def execute(config, printing, image):
             if custom and loaded and not loaded_match:
                 loaded_match = media_name(config.roll.removeprefix("roll-"), loaded)
             if not media or (loaded and not loaded_match):
-                raise PrinterError("ippMediaMismatch")
+                raise PrinterError("ippMediaMismatch", dict(
+                    selected_media=config.roll, loaded_media=loaded[:4]))
             if custom and attrs.get("media-col-supported") and "media-size" not in attrs["media-col-supported"]:
-                raise PrinterError("ippMediaMismatch")
+                raise PrinterError("ippMediaMismatch", dict(
+                    selected_media=config.roll, no_media_size=True))
             state = (attrs["printer-state"] or [0])[0]
             status = dict(ipp=True, model=info["model"], state=state, format=fmt,
-                          media=media, dpi=dpi, reasons=attrs["printer-state-reasons"],
+                          media=media, media_reported=bool(loaded), dpi=dpi, reasons=attrs["printer-state-reasons"],
                           ready=state == 3 and attrs["printer-is-accepting-jobs"] == [True])
             if not printing:
                 return status
