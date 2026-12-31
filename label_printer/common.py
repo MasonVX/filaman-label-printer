@@ -76,12 +76,22 @@ def make_sample(roll, height, length, size):
     image = Image.new("1", size, 1)
     width = image.width
     draw = ImageDraw.Draw(image)
-    margin = dots(4)
+    small = image.height < 310 or width < 500
+    margin = dots(1) if small else dots(4)
     draw.rounded_rectangle((margin, margin, width-margin, image.height-margin),
                            radius=16, outline=0, width=3)
     # Static QR "FilaMan TEST" with four modules of quiet zone.
     qr = Image.frombytes("1", (29, 29), bytes.fromhex(
         "fffffff8fffffff8fffffff8fffffff8f01bc078f7db5f78f4565178f456d178f4565178f7d15f78f0154078fff47ff8f41f41f8f6e96778f48ce8f8f3eba178fe0ab6f8fff723f8f01d7cf8f7d339f8f4566e78f45225f8f45439f8f7d8b9f8f01334f8fffffff8fffffff8fffffff8fffffff8"))
+    if small:
+        # Keep whole QR modules and the quiet zone on small die-cut stock.
+        side = min(7, (image.height - 2*margin - 12) // 29) * 29
+        left = width - margin - 6 - side
+        image.paste(qr.resize((side, side), Image.Resampling.NEAREST), (left, (image.height-side)//2))
+        if left > 160:
+            draw.text((margin+6, image.height//2), "FilaMan", fill=0,
+                      font=ImageFont.load_default(28), anchor="lm")
+        return image
     code = qr.resize((qr.width*7, qr.height*7), Image.Resampling.NEAREST)
     image.paste(code, (width-margin-12-code.width, (image.height-code.height)//2))
     if width < dots(60):

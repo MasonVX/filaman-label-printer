@@ -370,6 +370,36 @@ class Routes(unittest.TestCase):
             self.assertEqual(search().status_code, 403)
             self.assertEqual(find.await_count, 2)
 
+    def test_dynamic_media_and_preview(self):
+        cfg = dict(self.cfg, model="ipp", port=631)
+        for roll in ("38x90", "12x12", "roll-62x80.25"):
+            with self.subTest(roll=roll):
+                self.assertEqual(self.client.put("config", json=cfg | dict(roll=roll)).status_code, 200)
+                self.assertEqual(self.client.get("config").json()["roll"], roll)
+                self.assertEqual(self.client.get("preview/" + roll).status_code, 200)
+                self.assertEqual(self.client.put("config", json=self.cfg | dict(roll=roll)).status_code, 422)
+        for roll in ("0x0", "roll-62x1001", "216x999", "11354", "38x-5"):
+            self.assertEqual(self.client.put("config", json=cfg | dict(roll=roll)).status_code, 422)
+        self.assertEqual(self.client.get("preview/216x999").status_code, 422)
+
+    def test_ql810w_profiles(self):
+        from test_ipp import response
+        from label_printer import ipp
+        sizes = "29x90 38x90 29x62 62x100 17x54 17x87 58x58 29x42 29x52 23x23 39x48 12x12 24x24 29x54 60x86".split()
+        names = [f"om_brother-label-{s}mm_{s}mm" for s in sizes]
+        names += ["roll_min_12x12.7mm", "roll_max_62x1000mm", "custom_min_12x12.7mm", "custom_max_62x1000mm"]
+        packet = response(b"Brother QL-810W").split(ipp.field(0x44, b"media-ready", b"roll_62x100mm"))[0]
+        packet += b"".join(ipp.field(0x44, b"media-supported" if i == 0 else b"", name.encode())
+                           for i, name in enumerate(names))
+        packet += ipp.field(0x49, b"document-format-supported", b"application/octet-stream")
+        packet += ipp.field(0x49, b"", b"image/urf") + b"\x03"
+        with patch.object(ipp, "exchange", return_value=packet):
+            result = self.client.post("ipp/inspect", json={"address": "ipp://192.168.10.17:631/ipp/print"})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["driver"], "ipp")
+        self.assertEqual(result.json()["profiles"], sizes)
+        self.assertEqual(result.json()["roll_range"]["max_length"], 1000)
+
     def test_ipp_settings(self):
         cfg = dict(self.cfg, model="ipp", roll="A4", port=631, ipp_uri="ipp://label.local:631/ipp/print")
         self.assertEqual(self.client.put("config", json=cfg).json(), cfg)

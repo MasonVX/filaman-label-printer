@@ -50,7 +50,7 @@ Open **Settings → Find printers**. New configurations default to **Generic (IP
 
 Select a result to inspect its model, state, resolutions, media and document formats. Some devices omit attributes. If a device is missing, expand **Enter an address manually** and try a private IPv4 address, a resolvable hostname or a full URI such as `ipps://label.local:631/ipp/print`. If the printer returns HTTP 426, discovery and manual inspection try IPPS on the same host, port and path. If inspection fails, check the resolved request URI, elapsed time and any HTTP or IPP status code shown in the dialog.
 
-**Apply** fills the form without saving. The dedicated Brother and DYMO 550 Turbo drivers take priority for recognized models and use RAW port 9100. After explicit certificate approval, the plugin keeps IPPS and requires a compatible generic format. Other printers advertising PWG Raster or PDF are candidates for the generic driver. The plugin manager installs `zeroconf` for discovery.
+**Apply** fills the form without saving. The dedicated Brother and DYMO 550 Turbo drivers take priority for recognized models and use RAW port 9100. After explicit certificate approval, the plugin keeps IPPS and requires a compatible generic format. Other printers advertising PWG Raster, PDF or Apple Raster (URF) are candidates for the generic driver. The plugin manager installs `zeroconf` for discovery.
 
 ## Self-signed IPPS certificates
 
@@ -65,10 +65,14 @@ For this endpoint the exact certificate fingerprint replaces the usual CA and ho
 ## Generic IPP printing
 
 1. Select the printer in **Find printers** and click **Apply**. Alternatively choose **Generic (IPP/IPPS)**, enter a private IPv4 address and set the port (usually 631). The optional URI defaults to `ipp://<address>:<port>/ipp/print`. For IPPS, keep the certificate hostname in the URI. The connection uses the configured IPv4 address.
-2. Check the selected size. When the printer reports loaded media, the plugin prefers a matching profile. A4 and US Letter print one 100 × 62 mm label per sheet with a 10 mm offset from the upper left. The preview shows only the label. For 4 × 6 inch, 62 × 100 mm and 29 × 90 mm stock the label rotates to fit the page.
+2. Check the selected size. When the printer reports loaded media, the plugin prefers a matching profile. A4 and US Letter print one 100 × 62 mm label per sheet with a 10 mm offset from the upper left. The preview shows only the label. Other supported labels rotate as needed to fit the advertised media dimensions. Use **Find printers** again to refresh the list of supported sizes after a roll change.
 3. Choose **Check status** and print one sample before saving. Quick print and authorized API clients use the saved configuration.
 
-Before each job the driver checks for an idle printer accepting jobs, a matching advertised media size and a compatible document format. It uses monochrome PWG Raster (sGray 8-bit or black 1-bit, 300 or 600 dpi) or direct PDF when advertised and no compatible raster format is available. If loaded media is unavailable, check the stock manually. Printers requiring authentication or only accepting URF are unsupported.
+Before each job the driver checks for an idle printer accepting jobs, a matching advertised media size and a compatible document format. The driver prefers compatible monochrome PWG Raster, then PDF, then Apple Raster (`image/urf`, W8 grayscale). Raster output requires 300 or 600 dpi. If a URF printer omits color capabilities, the driver assumes W8 and uses the reported resolution. Printer authentication and color-only URF are unsupported. No job is resent in another format.
+
+**Fixed labels.** The inspector reads dimensions from advertised IPP media keywords and sends the matching original keyword. If loaded media is unavailable, check the physical stock manually. The Brother QL-810W profile was tested with simulated IPP responses matching a user's report. CUPS decoded the generated URF pages. Physical printing on this model still needs verification.
+
+**Continuous media.** When the printer advertises minimum and maximum sizes, choose the custom size option and enter width across the roll and feed length in millimetres. Use up to two decimal places. The driver validates the dimensions again before sending a `media-col` collection. Device-specific roll widths, sensors and cutting options may restrict what works within the reported range. The plugin limits dimensions to 12–216 mm wide, 12–1000 mm long and 70,000 mm² total. Start with one sample.
 
 Each request submits one IPP Print-Job. After acceptance, the plugin checks the same job ID with Get-Job-Attributes every 500 ms for up to 20 seconds within the remaining request budget. Only an explicit successful completion counts as confirmed. Missing status, warnings, errors or a timeout after acceptance keep the job unconfirmed. Check the printer before printing again. If the initial Print-Job response is lost, the outcome remains unknown. The plugin does not retry or maintain an offline queue.
 
@@ -215,10 +219,10 @@ Run `node tests/theme-frame.cjs` to check the embedded themes, live color overri
 The optional integration check requires an adjacent FilaMan checkout with its backend dependencies, Node.js and built SVG label renderer. It uses in-memory SQLite and sends no jobs to a printer.
 
 ```sh
-PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-1.0.0.zip
+PYTHONPATH=../filaman-system/backend python scripts/check_filaman.py dist/label-printer-1.1.0.zip
 ```
 
-GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v1.0.0`. The release job publishes the tested ZIP and checksum.
+GitHub Actions runs tests on pull requests and pushes to `main`, builds the ZIP twice, compares both files and verifies the SHA-256 checksum. To publish a release, match the versions in `plugin.json` and `pyproject.toml`, then push a new tag such as `label-printer-v1.1.0`. The release job publishes the tested ZIP and checksum.
 
 ## References
 

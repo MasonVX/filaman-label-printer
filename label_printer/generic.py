@@ -8,31 +8,41 @@ from PIL import Image
 
 from . import ipp
 from .common import PrinterError, dots, make_sample, remaining_timeout
+from .media import ROLLS, dimensions, media_name
 
-# Page width and height in mm. Sheet profiles keep the label at 100 x 62 mm.
-ROLLS = {"A4": (210, 297), "Letter": (215.9, 279.4), "4x6": (101.6, 152.4),
-         "62x100": (62, 100), "29x90": (29, 90)}
+URF = "image/urf"
 SHEETS = ("A4", "Letter")
 PWG = "image/pwg-raster"
 PDF = "application/pdf"
 
 
 def image_size(roll):
-    w, h = (62, 100) if roll in SHEETS else ROLLS[roll]
-    return dots(h), dots(w)
+    w, h = (62, 100) if roll in SHEETS else dimensions(roll)
+    return dots(max(w, h)), dots(min(w, h))
 
 
 def sample(roll):
     w, h = image_size(roll)
-    return make_sample(roll, round(h*25.4/300), round(w*25.4/300), (w, h))
+    return make_sample(roll.removeprefix("roll-"), round(h*25.4/300), round(w*25.4/300), (w, h))
 
 
-def media_name(roll, names):
-    aliases = {"A4": "a4", "Letter": "letter", "4x6": "na_index-4x6_4x6in"}
-    w, h = ROLLS[roll]
-    for name in names:
-        if name.lower() == aliases.get(roll) or name.endswith((f"_{w}x{h}mm", f"_{w/25.4:g}x{h/25.4:g}in")):
-            return name
+def urf_resolution(attrs):
+    # Some printers omit urf-supported. Use the advertised printer resolution
+    # in that case, and never assume support for an explicitly excluded mode.
+    tokens = {word.strip().upper() for item in attrs.get("urf-supported", [])
+              for word in item.split(",")}
+    colors = ("W", "SRGB", "ADOBERGB", "DEVRGB", "DEVW", "DEVCMYK", "CPRGB")
+    if any(t.startswith(colors) for t in tokens) and "W8" not in tokens:
+        return None
+    rates = {rate for t in tokens if t.startswith("RS") for rate in t[2:].split("-")}
+    resolutions = attrs["printer-resolution-supported"]
+    for dpi in (300, 600):
+        if rates and str(dpi) not in rates:
+            continue
+        if resolutions and f"{dpi} × {dpi} dpi" not in resolutions:
+            continue
+        if rates or resolutions:
+            return dpi
     return None
 
 
@@ -49,6 +59,10 @@ def choose_format(attrs):
                     return PWG, dpi, kind
     if PDF in formats:
         return PDF, 300, None
+    if URF in formats:
+        dpi = urf_resolution(attrs)
+        if dpi:
+            return URF, dpi, "W8"
     raise PrinterError("ippFormat")
 
 
@@ -69,6 +83,17 @@ def pwg(page, dpi, kind, media):
     header[1732:1732+len(name)] = name
     out = bytearray(b"RaS2") + header
     pixels = page.tobytes("raw", "1;I") if bits == 1 else page.convert("L").tobytes()
+    return compress_rows(out, pixels, stride)
+
+
+def urf(page, dpi):
+    # Apple Raster: one grayscale, single-sided page, normal quality.
+    header = struct.pack(">8sI4B8x3I8x", b"UNIRAST\0", 1, 8, 0, 1, 4,
+                         page.width, page.height, dpi)
+    return compress_rows(bytearray(header), page.convert("L").tobytes(), page.width)
+
+
+def compress_rows(out, pixels, stride):
     # Repeat identical rows up to 256 times. Encode each line in blocks of <=128 bytes.
     pos = 0
     while pos < len(pixels):
@@ -92,14 +117,17 @@ def pwg(page, dpi, kind, media):
 def document(image, roll, media, fmt, dpi, kind):
     if image.size != image_size(roll):
         raise PrinterError("wrong_size")
-    size = tuple(round(mm*dpi/25.4) for mm in ROLLS[roll])
+    size = tuple(round(mm*dpi/25.4) for mm in dimensions(roll))
     if roll in SHEETS:
         page = Image.new("1", size, 1)
         offset = round(10*dpi/25.4)
         page.paste(image.resize(tuple(n*dpi//300 for n in image.size), Image.Resampling.NEAREST),
                    (offset, offset))
     else:
-        page = image.transpose(Image.Transpose.ROTATE_90).resize(size, Image.Resampling.NEAREST)
+        oriented = image.transpose(Image.Transpose.ROTATE_90) if size[1] > size[0] else image
+        page = oriented.resize(size, Image.Resampling.NEAREST)
+    if fmt == URF:
+        return urf(page, dpi)
     if fmt == PWG:
         return pwg(page, dpi, kind, media)
     out = io.BytesIO()
@@ -107,12 +135,26 @@ def document(image, roll, media, fmt, dpi, kind):
     return out.getvalue()
 
 
-def print_job(uri, fmt, media, data):
+def media_collection(roll):
+    # IPP collection member names are separate tags. Dimensions use 1/100 mm.
+    width, length = dimensions(roll)
+    def member(name):
+        return ipp.field(0x4a, b"", name)
+    def number(mm):
+        return ipp.field(0x21, b"", struct.pack(">I", round(mm * 100)))
+    end = ipp.field(0x37, b"", b"")
+    return (ipp.field(0x34, b"media-col", b"") + member(b"media-size")
+            + ipp.field(0x34, b"", b"") + member(b"x-dimension") + number(width)
+            + member(b"y-dimension") + number(length) + end + end)
+
+
+def print_job(uri, fmt, media, data, *, custom_roll=None):
+    stock = media_collection(custom_roll) if custom_roll else ipp.field(0x44, b"media", media.encode())
     return (ipp.operation(uri, 2)
             + ipp.field(0x42, b"job-name", b"FilaMan")
             + ipp.field(0x22, b"ipp-attribute-fidelity", b"\x01")
             + ipp.field(0x49, b"document-format", fmt.encode())
-            + b"\x02" + ipp.field(0x44, b"media", media.encode())
+            + b"\x02" + stock
             + ipp.field(0x21, b"copies", struct.pack(">I", 1)) + b"\x03" + data)
 
 
@@ -159,7 +201,14 @@ async def execute(config, printing, image):
                 raise PrinterError("ippFormat")
             fmt, dpi, kind = choose_format(attrs)
             media = media_name(config.roll, attrs["media-supported"] or attrs["media-ready"])
-            if not media or (attrs["media-ready"] and not media_name(config.roll, attrs["media-ready"])):
+            custom = config.roll.startswith("roll-")
+            loaded = attrs["media-ready"]
+            loaded_match = media_name(config.roll, loaded) if loaded else None
+            if custom and loaded and not loaded_match:
+                loaded_match = media_name(config.roll.removeprefix("roll-"), loaded)
+            if not media or (loaded and not loaded_match):
+                raise PrinterError("ippMediaMismatch")
+            if custom and attrs.get("media-col-supported") and "media-size" not in attrs["media-col-supported"]:
                 raise PrinterError("ippMediaMismatch")
             state = (attrs["printer-state"] or [0])[0]
             status = dict(ipp=True, model=info["model"], state=state, format=fmt,
@@ -171,7 +220,8 @@ async def execute(config, printing, image):
                 raise PrinterError("not_ready", status)
             data = document(image if image is not None else sample(config.roll),
                             config.roll, media, fmt, dpi, kind)
-            payload = print_job(info["uri"], fmt, media, data)
+            payload = print_job(info["uri"], fmt, media, data,
+                                custom_roll=config.roll if custom else None)
             timeout = remaining_timeout(15)
             started = True
             response = await asyncio.wait_for(ipp.exchange(client, *target, payload), timeout)

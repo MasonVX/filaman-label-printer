@@ -15,10 +15,11 @@ from zeroconf.asyncio import AsyncServiceBrowser, AsyncZeroconf
 
 NETWORKS = tuple(map(IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 SERVICES = ["_ipp._tcp.local.", "_ipps._tcp.local."]
+FORMATS = {"image/pwg-raster", "application/pdf", "image/urf"}
 ATTRIBUTES = ("printer-make-and-model", "printer-state", "document-format-supported",
               "media-ready", "media-supported", "printer-resolution-supported",
               "printer-is-accepting-jobs", "operations-supported", "pwg-raster-document-type-supported",
-              "pwg-raster-document-resolution-supported", "printer-state-reasons")
+              "pwg-raster-document-resolution-supported", "printer-state-reasons", "urf-supported", "media-col-supported")
 
 
 def lan(ip):
@@ -250,7 +251,7 @@ async def read_printer(client, scheme, host, port, path, ip):
         driver = "ql720nw"
     elif re.search(r"\bDYMO\s+LabelWriter\s+550\s+Turbo\b", model, re.I):
         driver = "550t"
-    elif {"image/pwg-raster", "application/pdf"}.intersection(attrs["document-format-supported"]):
+    elif FORMATS.intersection(attrs["document-format-supported"]):
         driver = "ipp"
     return dict(ip=ip, uri=uri, model=model, driver=driver, attributes=attrs)
 

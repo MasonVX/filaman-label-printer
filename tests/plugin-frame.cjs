@@ -59,6 +59,16 @@ const assert = require('node:assert/strict');
             attributes:{'printer-state':[3],'printer-resolution-supported':['300 × 300 dpi'],
             'media-ready':[],'media-supported':[],'document-format-supported':['image/pwg-raster']}}});
         }
+        if (address === 'ql810.local') return route.fulfill({json:{
+          ip:'192.168.10.18',uri:'ipp://ql810.local:631/ipp/print',driver:'ipp',
+          profiles:['29x90','38x90','12x12.7','62x100'],roll_range:null,model:'QL-810W',
+          attributes:{'printer-state':[3],'printer-resolution-supported':['300 × 300 dpi'],
+            'media-ready':[],'media-supported':[],'document-format-supported':['image/urf']}}});
+        if (address === 'continuous.local') return route.fulfill({json:{
+          ip:'192.168.10.19',uri:'ipp://continuous.local:631/ipp/print',driver:'ipp',
+          profiles:['62x100'],roll_range:{min_width:62,max_width:62,min_length:12,max_length:1000},
+          attributes:{'printer-state':[3],'printer-resolution-supported':['300 × 300 dpi'],
+            'media-ready':[],'media-supported':[],'document-format-supported':['image/urf']}}});
         if (address === 'laser.local') return route.fulfill({json:{
           ip:'192.168.10.17',uri:'ipp://laser.local:631/ipp/print',driver:'ipp',profiles:['Letter'],
           model:'Brother HL-L2350DW',attributes:{'printer-state':[3],
@@ -325,6 +335,40 @@ const assert = require('node:assert/strict');
     await el('print').click();
     await el('confirmPrint').click();
     await el('result').getByText(/Ausdruck unbestätigt/).waitFor();
+    await el('model').selectOption('ipp');
+    await el('openDiscovery').click();
+    await el('manualIpp').locator('summary').click();
+    await el('ippAddress').fill('ql810.local');
+    await el('inspect').click();
+    await el('ippInfo').getByText(/image\/urf/).waitFor();
+    await el('applyPrinter').click();
+    assert.deepEqual(await el('roll').locator('option').allTextContents(),
+      ['29x90 · 29 × 90 mm','38 × 90 mm','12 × 12.7 mm','62x100 · 62 × 100 mm']);
+    await el('roll').selectOption('12x12.7');
+    assert(await el('saveBar').isVisible());
+    await el('openDiscovery').click();
+    await el('manualIpp').locator('summary').click();
+    await el('ippAddress').fill('continuous.local');
+    await el('inspect').click();
+    await el('applyPrinter').click();
+    await el('roll').selectOption('custom-size');
+    await el('rollWidth').fill('62');
+    await el('rollLength').fill('80.25');
+    await el('rollLength').blur();
+    await el('sample').click();
+    const dynamicSave = page.waitForRequest(r => r.url().endsWith('/config') && r.method() === 'PUT');
+    await el('save').click();
+    assert.equal((await dynamicSave).postDataJSON().roll,'roll-62x80.25');
+    await el('openQuick').click();
+    await el('quickStock').getByText(/62 × 80[.]25 mm/).waitFor();
+    await el('openSettings').click();
+    await page.reload();
+    await el('openSettings').click();
+    await el('rollLength').waitFor({state:'visible'});
+    assert.equal(await el('roll').inputValue(),'custom-size');
+    assert.equal(await el('rollLength').inputValue(),'80.25');
+    assert.equal(await el('rollWidth').inputValue(),'62');
+    assert(await el('saveBar').isHidden());
     await page.route('**/label-printer/config', route => route.fulfill({body:'null',contentType:'application/json'}));
     await page.goto('http://test.local/');
     await el('openSettings').click();

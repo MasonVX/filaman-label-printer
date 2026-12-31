@@ -226,6 +226,14 @@ html { scroll-padding-bottom:calc(12px + var(--save-height,0px)) }
   <label><span data-t="roll"></span>
     <select id="roll"></select>
   </label>
+  <div id="customRoll" hidden>
+    <div class="split">
+      <label><span data-t="rollWidth"></span><input id="rollWidth" type="number" min="12" max="216" step="0.01"></label>
+      <label><span data-t="rollLength"></span><input id="rollLength" type="number" min="12" max="1000" step="0.01"></label>
+    </div>
+    <p class="hint" id="rollRangeHint"></p>
+    <output id="rollSizeError" class="error" aria-live="polite"></output>
+  </div>
   <p class="hint" data-t="rollHint"></p>
   <p class="hint" data-t="dymoHint" hidden></p>
   <p class="hint" data-t="dymoSnmpHint" hidden></p>
@@ -390,6 +398,11 @@ const strings = {
     "printer": "Network printer",
     "model": "Printer driver",
     "ip": "Private IPv4 address",
+    "rollWidth": "Width (mm)",
+    "rollLength": "Length (mm)",
+    "customSize": "Custom continuous size",
+    "rollRange": "Supported range",
+    "invalidSize": "Enter a supported size (maximum area 70,000 mm²).",
     "roll": "Loaded roll",
     "rollHint": "Check the number against the loaded roll. Printing uses the settings shown, even before saving.",
     "findPrinter": "Find printers",
@@ -594,6 +607,11 @@ const strings = {
     "printer": "Netzwerkdrucker",
     "model": "Druckertreiber",
     "ip": "Private IPv4-Adresse",
+    "rollWidth": "Breite (mm)",
+    "rollLength": "Länge (mm)",
+    "customSize": "Benutzerdefiniertes Endlosformat",
+    "rollRange": "Unterstützter Bereich",
+    "invalidSize": "Ein unterstütztes Format eingeben (maximal 70.000 mm²).",
     "roll": "Eingelegte Rolle",
     "rollHint": "Vergleiche die Nummer mit der eingelegten Rolle. Der Druck verwendet die sichtbaren Einstellungen, auch vor dem Speichern.",
     "findPrinter": "Drucker suchen",
@@ -776,10 +794,64 @@ const profiles = {
   '450t': {'99010':'28 × 89', '99012':'36 × 89', '99014':'54 × 101', '11354':'32 × 57'},
   ql720nw: {'DK-11201':'29 × 90', 'DK-11208':'38 × 90', 'DK-11202':'62 × 100', 'DK-22205':'62 × 100'}
 };
-function updateRolls() {
-  const options = Object.entries(profiles[$('model').value]).map(([id, size]) =>
-    new Option(id+' · '+size+' mm'+(id==='DK-22205' ? ' ('+t('continuous')+')' : ''), id));
+let ippProfiles = null, ippRange = null;
+const customRollId = 'custom-size';
+const dimensions = id => /^roll-(\d+(?:\.\d{1,2})?)x(\d+(?:\.\d{1,2})?)$/.exec(id || '');
+function sizeLabel(id) {
+  if (Object.hasOwn(profiles.ipp,id)) return profiles.ipp[id];
+  const match = dimensions(id) || /^(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)$/.exec(id);
+  return match ? match[1]+' × '+match[2] : profiles.ipp[id] || id;
+}
+function customRoll() {
+  const w = Number($('rollWidth').value), h = Number($('rollLength').value);
+  if (!$('rollWidth').value || !$('rollLength').value ||
+      !$('rollWidth').validity.valid || !$('rollLength').validity.valid ||
+      w < 12 || w > 216 || h < 12 || h > 1000 || w*h > 70000 ||
+      (ippRange && (w < ippRange.min_width || w > ippRange.max_width ||
+        h < ippRange.min_length || h > ippRange.max_length))) return '';
+  return 'roll-'+String(w)+'x'+String(h);
+}
+function selectedRoll() {
+  return $('model').value === 'ipp' && $('roll').value === customRollId ? customRoll() : $('roll').value;
+}
+function updateCustomRoll() {
+  const custom = $('model').value === 'ipp' && $('roll').value === customRollId;
+  $('customRoll').hidden = !custom;
+  $('rollWidth').required = $('rollLength').required = custom;
+  if (ippRange) {
+    $('rollWidth').min = Math.max(12,ippRange.min_width);
+    $('rollWidth').max = Math.min(216,ippRange.max_width);
+    $('rollLength').min = Math.max(12,ippRange.min_length);
+    $('rollLength').max = Math.min(1000,ippRange.max_length);
+    $('rollRangeHint').textContent = t('rollRange')+': '+ippRange.min_width+'–'+ippRange.max_width+
+      ' × '+ippRange.min_length+'–'+ippRange.max_length+' mm';
+  } else {
+    $('rollWidth').min = 12; $('rollWidth').max = 216;
+    $('rollLength').min = 12; $('rollLength').max = 1000;
+    $('rollRangeHint').textContent = '';
+  }
+  $('rollSizeError').textContent = custom && !customRoll() ? t('invalidSize') : '';
+}
+function updateRolls(preferred=null) {
+  const model = $('model').value;
+  const entries = model === 'ipp' && ippProfiles !== null
+    ? ippProfiles.map(id => [id,sizeLabel(id)]) : Object.entries(profiles[model]);
+  const options = entries.map(([id,size]) => {
+    const prefix = model === 'ipp' && !Object.hasOwn(profiles.ipp,id) ? '' : id+' · ';
+    return new Option(prefix+size+' mm'+(id==='DK-22205' ? ' ('+t('continuous')+')' : ''),id);
+  });
+  const dynamic = model === 'ipp' && dimensions(preferred);
+  if (model === 'ipp' && (ippRange || dynamic)) options.push(new Option(t('customSize'),customRollId));
+  if (preferred && model === 'ipp' && !dynamic && !entries.some(([id]) => id === preferred))
+    options.push(new Option(sizeLabel(preferred)+' mm',preferred));
   $('roll').replaceChildren(...options);
+  if (dynamic) {
+    $('roll').value = customRollId;
+    $('rollWidth').value = dynamic[1]; $('rollLength').value = dynamic[2];
+  } else if (preferred && [...$('roll').options].some(o => o.value === preferred)) $('roll').value = preferred;
+  if (ippRange && !$('rollWidth').value) $('rollWidth').value = ippRange.min_width;
+  if (ippRange && !$('rollLength').value) $('rollLength').value = ippRange.min_length;
+  updateCustomRoll();
 }
 function statusText(s) {
   if (s.ipp) return [s.model, {3:t('state3'),4:t('state4'),5:t('ippStopped')}[s.state],
@@ -833,6 +905,9 @@ function translate(locale) {
   lang = Object.hasOwn(strings, language) ? language : 'en';
   document.documentElement.lang = lang;
   document.querySelectorAll('[data-t]').forEach(node => node.textContent = t(node.dataset.t));
+  const customOption = [...$('roll').options].find(o => o.value === customRollId);
+  if (customOption) customOption.textContent = t('customSize');
+  updateCustomRoll();
   $('image').alt = t('label');
   $('quickSearch').placeholder = t('searchPlaceholder');
   $('quickSearch').setAttribute('aria-label', t('searchPlaceholder'));
@@ -899,6 +974,7 @@ function updateMode() {
   const generic = $('model').value === 'ipp';
   $('openDiscovery').hidden = $('model').value === '550t' || dymoSnmp;
   $('ippOptions').hidden = !generic;
+  document.querySelector('[data-t="sheetHint"]').hidden = !['A4','Letter'].includes(selectedRoll());
   document.querySelector('[data-t="roll"]').textContent = t(generic ? 'ippStock' : 'roll');
   document.querySelector('[data-t="rollHint"]').hidden = generic;
   $('brotherOptions').hidden = !brother;
@@ -922,7 +998,7 @@ const settings = () => ({
   ...($('model').value === 'ipp' && $('ippUri').value.trim() ? {ipp_uri:$('ippUri').value.trim()} : {}),
   snmp: $('model').value === '450t' || ($('model').value === 'ql720nw' && $('method').value === 'snmp'),
   raw_only: ($('model').value === 'ql720nw' && $('method').value === 'raw'),
-  model: $('model').value, ip: $('ip').value.trim(), port: Number($('port').value), roll: $('roll').value
+  model: $('model').value, ip: $('ip').value.trim(), port: Number($('port').value), roll: selectedRoll()
 });
 let spoolMode = false;
 let previewKey = null;
@@ -949,8 +1025,8 @@ function clearPreview() {
   previewKey = previewId = null;
   show('result','');
   diagnostics('result');
-  const sheet = $('model').value === 'ipp' && ['A4','Letter'].includes($('roll').value);
-  $('stock').textContent = $('roll').value + (sheet ? ' · 100 × 62 mm' : ' · 300 DPI');
+  const sheet = $('model').value === 'ipp' && ['A4','Letter'].includes(selectedRoll());
+  $('stock').textContent = selectedRoll() + (sheet ? ' · 100 × 62 mm' : ' · 300 DPI');
 }
 async function request(path, method='GET', png=false, verifiedId=null, body=undefined, signal=undefined) {
   const options = {method, signal, credentials:'same-origin', cache:'no-store', redirect:'error'};
@@ -1017,15 +1093,16 @@ async function perform(id, work, sending=false) {
 }
 function spoolPath(action) {
   const query = new URLSearchParams();
-  if (action === 'preview') query.set('roll', $('roll').value);
+  if (action === 'preview') query.set('roll', selectedRoll());
   if ($('preset').value) query.set('preset_id', $('preset').value);
   return base + '/spool/' + Number($('spoolId').value) + '/' + action + (query.size ? '?' + query : '');
 }
 function loadPreview() {
   clearPreview();
+  if (!selectedRoll()) return;
   if (spoolMode && !$('spoolId').reportValidity()) return;
   return perform('result', async () => {
-    const path = spoolMode ? spoolPath('preview') : base + '/preview/' + $('roll').value;
+    const path = spoolMode ? spoolPath('preview') : base + '/preview/' + selectedRoll();
     $('image').src = URL.createObjectURL(await fetchPreview(path, true));
     await $('image').decode();
     $('image').hidden = $('print').disabled = false;
@@ -1035,7 +1112,8 @@ function loadPreview() {
   });
 }
 function validPrinter() {
-  return $('ip').reportValidity() && $('port').reportValidity();
+  return $('ip').reportValidity() && $('port').reportValidity() &&
+    (selectedRoll() ? true : ($('rollWidth').reportValidity(), $('rollLength').reportValidity(), false));
 }
 const found = new Map();
 let scanning, inspecting, selectedPrinter;
@@ -1121,7 +1199,10 @@ async function inspectPrinter(address, ip, entry, pin=null) {
     }
     show('ippInfo', [t(result.driver === 'ipp' ? 'ippGenericMatch' : result.driver ? 'ippMatch' : 'ippUnknown'),...lines].filter(Boolean).join('\n'));
     selectedPrinter = result;
-    $('applyPrinter').disabled = !result.driver;
+    if (result.driver === 'ipp' && !result.profiles?.length && !result.roll_range) {
+      show('ippInfo',[t('ippMediaMismatch'),...lines].filter(Boolean).join('\n'),true);
+      $('applyPrinter').disabled = true;
+    } else $('applyPrinter').disabled = !result.driver;
   } catch (error) {
     if (signal.aborted) return;
     const d = error.detail;
@@ -1191,6 +1272,7 @@ $('ippAddress').oninput = resetInspection;
 $('inspect').onclick = () => inspectPrinter($('ippAddress').value.trim());
 $('applyPrinter').onclick = () => {
   const changed = $('model').value !== selectedPrinter.driver;
+  const samePrinter = !changed && $('ippUri').value === selectedPrinter.uri;
   $('model').value = selectedPrinter.driver;
   $('ip').value = selectedPrinter.ip;
   const generic = selectedPrinter.driver === 'ipp';
@@ -1198,14 +1280,17 @@ $('applyPrinter').onclick = () => {
   setCertificate(generic && selectedPrinter.certificate_sha256);
   $('port').value = generic ? (new URL(selectedPrinter.uri).port || 631) : 9100;
   const current = $('roll').value;
-  if (changed) {
-    $('method').value = 'snmp';
-    updateRolls();
-  }
+  if (changed) $('method').value = 'snmp';
   if (generic) {
-    const available = selectedPrinter.profiles || [];
-    if (available.length) $('roll').value = available.includes(current) ? current : available[0];
-  }
+    if (!samePrinter) $('rollWidth').value = $('rollLength').value = '';
+    ippProfiles = Array.isArray(selectedPrinter.profiles) ? selectedPrinter.profiles : null;
+    ippRange = selectedPrinter.roll_range || null;
+    // The inspector orders loaded media first. Do not retain a sheet from a different printer.
+    const available = ippProfiles || [];
+    const preferred = samePrinter && (available.includes(current) || current === customRollId && ippRange)
+      ? selectedRoll() : available[0];
+    updateRolls(preferred);
+  } else if (changed) updateRolls();
   $('ippTools').close();
   $(changed || generic ? 'roll' : 'ip').dispatchEvent(new Event('input',{bubbles:true}));
 };
@@ -1220,13 +1305,18 @@ $('setup').oninput = event => {
     $('port').value = $('model').value === 'ipp' ? 631 : 9100;
     $('ippUri').value = '';
     $('method').value = 'snmp';
+    ippProfiles = ippRange = null;
     updateRolls();
   }
+  if (['roll','rollWidth','rollLength'].includes(event.target.id)) updateCustomRoll();
   updateMode();
   updateSaveBar();
-  if (spoolMode) clearPreview();
+  if (spoolMode || ['rollWidth','rollLength'].includes(event.target.id)) clearPreview();
   else if (event.target === $('roll') || event.target === $('model')) loadPreview();
   else if (previewKey) previewKey = key();
+};
+$('rollWidth').onchange = $('rollLength').onchange = () => {
+  if (!spoolMode && selectedRoll()) loadPreview();
 };
 $('spoolFields').oninput = clearPreview;
 function mode(useSpool) {
@@ -1243,11 +1333,11 @@ $('preview').onclick = loadPreview;
 let savedPrinter = null;
 const dirty = () => savedPrinter && JSON.stringify(settings()) !== JSON.stringify(savedPrinter);
 function restorePrinter(config) {
+  if (($('ippUri').value || '') !== (config?.ipp_uri || '')) ippProfiles = ippRange = null;
   $('model').value = config?.model || 'ipp';
   $('ip').value = config?.ip || '';
   $('port').value = config?.port ?? 631;
-  updateRolls();
-  if (config) $('roll').value = config.roll;
+  updateRolls(config?.roll || null);
   $('printerName').value = config?.printer_name || '';
   $('ippUri').value = config?.ipp_uri || '';
   setCertificate(config?.certificate_sha256);
@@ -1359,7 +1449,7 @@ $('print').onclick = () => {
   const title = spoolMode ? t('spool')+' #'+$('spoolId').value : t('sample');
   $('question').textContent = t(cfg.raw_only ? 'rawConfirm' : cfg.snmp ? 'snmpConfirm' : 'send');
   $('destination').textContent = [
-    title+' · '+$('roll').selectedOptions[0].textContent,
+    title+' · '+(selectedRoll() || ''),
     (cfg.printer_name || $('model').selectedOptions[0].textContent)+' · '+cfg.ip+':'+cfg.port,
     cfg.model === 'ql720nw' ? $('method').selectedOptions[0].textContent : ''
   ].filter(Boolean).join('\n');
@@ -1697,7 +1787,10 @@ async function openQuick() {
     if (!config) return message(t('quickSetup'), true);
     cfg = config;
     $('quickPrinter').textContent = cfg.printer_name || [...$('model').options].find(o => o.value === cfg.model).textContent;
-    $('quickStock').textContent = [cfg.roll,profiles[cfg.model][cfg.roll]+' mm',cfg.raw_only && t('quickRaw')].filter(Boolean).join(' · ');
+    const size = cfg.model === 'ipp' ? sizeLabel(cfg.roll) : profiles[cfg.model]?.[cfg.roll];
+    const stockName = cfg.model === 'ipp' && !Object.hasOwn(profiles.ipp,cfg.roll)
+      ? (dimensions(cfg.roll) ? t('continuous') : '') : cfg.roll;
+    $('quickStock').textContent = [stockName, size && size+' mm',cfg.raw_only && t('quickRaw')].filter(Boolean).join(' · ');
     const presets = await request('/api/v1/labels/presets');
     if (version !== queryVersion) return;
     preset.add(new Option(t('standard'), '0'));

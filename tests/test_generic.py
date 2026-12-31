@@ -27,6 +27,49 @@ class GenericPrinter(unittest.TestCase):
         self.send = send.start()
         self.addCleanup(send.stop)
 
+    def test_ql810w_urf_print_one_grayscale_page(self):
+        self.cfg.roll = "38x90"
+        name = "om_brother-label-38x90mm_38x90mm"
+        self.attrs.update({"document-format-supported": ["application/octet-stream", "image/urf"],
+                           "printer-resolution-supported": ["300 × 300 dpi"],
+                           "media-ready": [], "media-supported": [name]})
+        self.assertEqual(generic.run(self.cfg)["format"], "image/urf")
+        generic.run(self.cfg, True)
+        self.send.assert_awaited_once()
+        request, header = self.send.await_args.args[-1].split(b"UNIRAST\0")
+        self.assertIn(name.encode(), request)
+        self.assertIn(b"image/urf", request)
+        self.assertEqual(struct.unpack_from(">I4B8x3I", header), (1, 8, 0, 1, 4, 449, 1063, 300))
+
+    def test_urf_resolution_and_color(self):
+        self.attrs["document-format-supported"] = ["image/urf"]
+        self.attrs["urf-supported"] = ["W8,RS600,CP1"]
+        self.assertEqual(generic.choose_format(self.attrs), ("image/urf", 600, "W8"))
+        for tokens in (["SRGB24", "RS300"], ["W8", "RS203"], []):
+            self.attrs["urf-supported"] = tokens
+            with self.assertRaises(PrinterError):
+                generic.choose_format(self.attrs)
+        self.attrs.update({"urf-supported": ["W8", "RS600"],
+                           "printer-resolution-supported": ["300 × 300 dpi"]})
+        with self.assertRaises(PrinterError):
+            generic.choose_format(self.attrs)
+
+    def test_continuous_job_uses_media_collection(self):
+        self.cfg.roll = "roll-62x80.25"
+        self.attrs.update({"document-format-supported": ["image/urf"],
+                           "urf-supported": ["W8", "RS300-600"],
+                           "media-ready": [], "media-supported": ["roll_min_12x12.7mm", "roll_max_62x1000mm"]})
+        generic.run(self.cfg, True)
+        wire = self.send.await_args.args[-1]
+        self.assertIn(ipp.field(0x34, b"media-col", b""), wire)
+        for key, n in [(b"x-dimension", 6200), (b"y-dimension", 8025)]:
+            self.assertIn(ipp.field(0x4a, b"", key) + ipp.field(0x21, b"", struct.pack(">I", n)), wire)
+        self.assertNotIn(b"custom_", wire)
+        self.cfg.roll = "roll-63x80"
+        with self.assertRaises(PrinterError):
+            generic.run(self.cfg, True)
+        self.send.assert_awaited_once()
+
     def test_pwg_preflight_and_one_job(self):
         self.assertTrue(generic.run(self.cfg)["ready"])
         self.send.assert_not_awaited()
@@ -53,7 +96,7 @@ class GenericPrinter(unittest.TestCase):
             ("printer-is-accepting-jobs", [False], "not_ready"),
             ("printer-state", [4], "not_ready"),
             ("operations-supported", [11], "ippFormat"),
-            ("document-format-supported", ["image/urf"], "ippFormat"),
+            ("document-format-supported", ["application/octet-stream"], "ippFormat"),
             ("pwg-raster-document-type-supported", ["srgb_8"], "ippFormat")]:
             with self.subTest(key=key), patch.dict(self.attrs, {key:value}):
                 with self.assertRaises(PrinterError) as err:

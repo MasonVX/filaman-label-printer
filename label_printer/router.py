@@ -14,11 +14,11 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Response, Header, Request, Query
 from starlette.concurrency import run_in_threadpool
 from PIL import Image, ImageOps
-from pydantic import UUID4, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, UUID4, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.api.deps import RequirePermission, DBSession
 from app.core.config import DATA_DIR
-from . import access, brother, common, dymo, dymo450, generic, ipp, store
+from . import access, brother, common, dymo, dymo450, generic, ipp, media, store
 from .common import PrinterError, dots
 
 router = APIRouter(prefix="/label-printer")
@@ -29,7 +29,14 @@ STATE = DATA_DIR / "plugin_state" / "label_printer.json"
 DRIVERS = {"450t": dymo450, "550t": dymo, "ql720nw": brother, "ipp": generic}
 # Both DYMO models share the same preview geometry and sample renderer.
 BY_ROLL = {roll: driver for driver in DRIVERS.values() for roll in driver.ROLLS}
-Roll = Literal[*BY_ROLL]
+
+def validate_roll(roll):
+    if roll not in BY_ROLL:
+        media.dimensions(roll)
+    return roll
+
+
+Roll = Annotated[str, Field(max_length=32), AfterValidator(validate_roll)]
 Fingerprint = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
 
@@ -65,7 +72,9 @@ class Settings(BaseModel):
             raise ValueError("SNMP requires a supported printer with send-only mode disabled.")
         if self.raw_only and self.model != "ql720nw":
             raise ValueError("Send-only mode requires the Brother QL-720NW.")
-        if self.roll not in DRIVERS[self.model].ROLLS:
+        if self.model == "ipp":
+            media.dimensions(self.roll)
+        elif self.roll not in DRIVERS[self.model].ROLLS:
             raise ValueError("Select a roll supported by this printer.")
         return self
 
@@ -124,9 +133,12 @@ async def inspect_printer(target: IppTarget):
         # A certificate approval must never silently select an unencrypted RAW driver.
         if target.certificate_sha256:
             formats = attrs["document-format-supported"]
-            result["driver"] = "ipp" if {generic.PWG, generic.PDF}.intersection(formats) else None
-        names = attrs["media-ready"] or attrs["media-supported"]
-        result["profiles"] = [roll for roll in generic.ROLLS if generic.media_name(roll, names)]
+            result["driver"] = "ipp" if ipp.FORMATS.intersection(formats) else None
+        names = attrs["media-supported"] or attrs["media-ready"]
+        supported = media.profiles(names)
+        loaded = set(media.profiles(attrs["media-ready"]))
+        result["profiles"] = sorted(supported, key=lambda roll: roll not in loaded)
+        result["roll_range"] = media.roll_range(names)
         return result
     except (ValueError, OSError, httpx.HTTPError) as exc:
         code, reason = ipp.inspection_error(exc)
@@ -153,7 +165,7 @@ def save(settings: Settings):
 
 @admin.get("/preview/{roll}")
 def preview(roll: Roll):
-    return png(BY_ROLL[roll].sample(roll))
+    return png(BY_ROLL.get(roll, generic).sample(roll))
 
 
 def png(image):
@@ -191,7 +203,7 @@ def dispatch(settings, printing, image=None):
 
 
 def fit(source, roll):
-    canvas = Image.new("1", BY_ROLL[roll].image_size(roll), 1)
+    canvas = Image.new("1", BY_ROLL.get(roll, generic).image_size(roll), 1)
     margin = dots(3)
     box = (canvas.width - 2*margin, canvas.height - 2*margin)
     fitted = ImageOps.contain(source.convert("L"), box, Image.Resampling.LANCZOS)
