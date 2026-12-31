@@ -247,6 +247,11 @@ async def execute(config, printing, image):
         async with ipp.printer_client(getattr(config, "certificate_sha256", None), 5) as client:
             info = await asyncio.wait_for(ipp.read_printer(client, *target), remaining_timeout(6))
             attrs = info["attributes"]
+            if not printing:
+                details["ipp_identity"] = {
+                    key: " ".join((attrs.get(key) or [""])[0].replace("\x00", " ").split())[:255]
+                    for key in ("printer-name", "printer-make-and-model")
+                }
             if attrs["operations-supported"] and 2 not in attrs["operations-supported"]:
                 raise PrinterError("ippFormat")
             fmt, dpi, kind = choose_format(attrs)

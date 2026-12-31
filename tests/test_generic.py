@@ -88,6 +88,15 @@ class GenericPrinter(unittest.TestCase):
             read.assert_not_called()
         self.send.assert_not_awaited()
 
+    def test_status_distinguishes_queue_from_model(self):
+        self.attrs["printer-make-and-model"] = ["Brother QL-810W"]
+        status = generic.run(self.cfg)
+        self.assertEqual(status["diagnostics"]["ipp_identity"], {
+            "printer-name": "", "printer-make-and-model": "Brother QL-810W"})
+        self.attrs["printer-name"] = ["  Etiketten\nNord "]
+        self.assertEqual(generic.run(self.cfg)["diagnostics"]["ipp_identity"]["printer-name"],
+                         "Etiketten Nord")
+
     def test_auto_fixed_then_roll_change(self):
         self.cfg.roll = "auto"
         self.cfg.auto_length = 80

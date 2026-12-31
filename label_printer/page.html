@@ -921,13 +921,13 @@ function loadedMedia(s) {
   if (!s.loaded_media?.length) return t('ippNoStock');
   return [t('ippReady'),s.loaded_media.join(', '),s.media_source,s.width_only && t('widthOnly')].filter(Boolean).join(' · ');
 }
-function statusText(s) {
+function statusText(s, printer=null) {
   if (!s.ipp && !s.selected_media && s.loaded_media) return loadedMedia(s);
   if (s.selected_media) return [
     t('ippStock')+' · '+sizeLabel(s.selected_media)+' mm',
     s.no_media_size ? t('ippNoCustom') : loadedMedia(s)
   ].join(' · ');
-  if (s.ipp) return [s.model, {3:t('state3'),4:t('state4'),5:t('ippStopped')}[s.state],
+  if (s.ipp) return [printer ? displayName(printer,s) : s.ipp_name || s.model, {3:t('state3'),4:t('state4'),5:t('ippStopped')}[s.state],
     s.format, s.dpi+' dpi', s.loaded_media ? loadedMedia(s) : s.media, ...s.reasons.filter(r => r!=='none')].filter(Boolean).join(' · ');
   if (s.flags !== undefined) {
     return [s.model, t('state'+s.state), s.flags && t('errors')+' '+s.flags, s.stock,
@@ -953,6 +953,11 @@ function diagnostics(id, data) {
   box.hidden = !data;
   if (!data) { box.querySelector('pre').textContent = ''; return; }
   const lines = [t('server')+' → '+data.target];
+  if (data.ipp_identity) {
+    for (const attr of ['printer-name','printer-make-and-model']) {
+      lines.push(attr+' · '+(data.ipp_identity[attr] || '—'));
+    }
+  }
   if (data.request_bytes) lines.push([data.document_format,data.roll,t('ippBytes')+' '+data.request_bytes].join(' · '));
   for (const step of data.steps) lines.push('✓ '+t(step.stage)+' · '+step.ms+' ms');
   if (data.snmp_states?.length) {
@@ -1555,7 +1560,7 @@ $('status').onclick = () => validPrinter() && perform('connection', async () => 
   if (automatic()) showDetected(s);
   diagnostics('connection', s.diagnostics);
   if (s.tcp_only) return show('connection', t('tcpOnly'));
-  show('connection', t(s.ready ? 'ready' : 'blocked')+' · '+statusText(s), !s.ready);
+  show('connection', t(s.ready ? 'ready' : 'blocked')+' · '+statusText(s,settings()), !s.ready);
 });
 // FilaMan's iframe disallows native confirm dialogs. Keep approval in the page.
 function validPrint() {
